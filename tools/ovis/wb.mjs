@@ -531,6 +531,12 @@ const TYPES = {
   '.webmanifest': 'application/manifest+json'
 };
 
+// The page's CSP asks browsers to upgrade http requests to https. That is right on
+// GitHub Pages but breaks http://localhost, so it is removed from pages served here.
+export function adaptHtml(body) {
+  return Buffer.from(body.toString('utf8').replace(/;\s*upgrade-insecure-requests/g, ''), 'utf8');
+}
+
 export function startServer({
   port = 4173,
   dir = '',
@@ -578,7 +584,8 @@ export function startServer({
         return send(404, 'text/plain; charset=utf-8', 'Not found');
       }
       if (!real.startsWith(root + sep)) return send(403, 'text/plain; charset=utf-8', 'Forbidden');
-      return send(200, type, readFileSync(real));
+      const content = readFileSync(real);
+      return send(200, type, type.startsWith('text/html') ? adaptHtml(content) : content);
     }
     const target = base + pathname.replace(/^\//, '') + search;
     const cached = cache.get(target);
@@ -586,13 +593,10 @@ export function startServer({
       return send(cached.status, cached.type, cached.body);
     try {
       const response = await fetchImpl(target);
-      const body = Buffer.from(await response.arrayBuffer());
-      const entry = {
-        status: response.status,
-        type: response.headers.get('content-type') || type,
-        body,
-        at: Date.now()
-      };
+      const contentType = response.headers.get('content-type') || type;
+      const raw = Buffer.from(await response.arrayBuffer());
+      const body = contentType.startsWith('text/html') ? adaptHtml(raw) : raw;
+      const entry = { status: response.status, type: contentType, body, at: Date.now() };
       if (response.ok) cache.set(target, entry);
       return send(entry.status, entry.type, entry.body);
     } catch (error) {
