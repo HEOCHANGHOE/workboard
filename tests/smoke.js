@@ -854,34 +854,46 @@ async function ovisConnectFlow() {
   check('ovis: no errors', errors.length === 0, errors.slice(0, 3).join(' | '));
 }
 
-// The login popup opened from the Ovis panel hands the session back and cleans the URL.
+// The login popup opened from the Ovis panel (auth-popup.html) hands the session back and cleans the URL.
 async function popupReturnFlow() {
-  const posted = [];
-  const { window, errors } = boot(
-    {},
-    (w) => {
-      Object.defineProperty(w, 'opener', {
+  const run = (url, withOpener = true) => {
+    const html = fs
+      .readFileSync(path.join(root, 'auth-popup.html'), 'utf8')
+      .replace(/<script\b[^>]*src=[^>]*><\/script>/g, '');
+    const dom = new JSDOM(html, { url, runScripts: 'outside-only' });
+    const posted = [];
+    if (withOpener)
+      Object.defineProperty(dom.window, 'opener', {
         value: { postMessage: (m, o) => posted.push({ m, o }) },
         configurable: true
       });
-      w.close = () => {};
-    },
-    'http://localhost:4173/?wb_popup=1#access_token=AT123&refresh_token=RT456&token_type=bearer'
+    dom.window.close = () => {};
+    dom.window.eval(fs.readFileSync(path.join(root, 'auth-popup.js'), 'utf8'));
+    return { window: dom.window, posted };
+  };
+  const ok = run(
+    'http://localhost:4173/auth-popup.html#access_token=AT123&refresh_token=RT456&token_type=bearer'
   );
-  await wait(10);
   check(
     'popup: session passed to the panel',
-    posted.length === 1 &&
-      posted[0].m.type === 'wb-auth' &&
-      posted[0].m.access_token === 'AT123' &&
-      posted[0].m.refresh_token === 'RT456'
+    ok.posted.length === 1 &&
+      ok.posted[0].m.type === 'wb-auth' &&
+      ok.posted[0].m.access_token === 'AT123' &&
+      ok.posted[0].m.refresh_token === 'RT456'
   );
-  check('popup: message limited to the same origin', posted[0] && posted[0].o === 'http://localhost:4173');
+  check(
+    'popup: message limited to the same origin',
+    ok.posted[0] && ok.posted[0].o === 'http://localhost:4173'
+  );
   check(
     'popup: tokens removed from the address bar',
-    !window.location.href.includes('AT123') && !window.location.hash
+    !ok.window.location.href.includes('AT123') && !ok.window.location.hash
   );
-  check('popup: no errors', errors.length === 0, errors.slice(0, 3).join(' | '));
+  const lost = run('http://localhost:4173/auth-popup.html#access_token=AT9&refresh_token=RT9', false);
+  check(
+    'popup: without the panel it says so instead of failing silently',
+    /찾지 못했습니다/.test(lost.window.document.getElementById('authPopupText').textContent)
+  );
 }
 
 async function themeAndHomeFlow() {
@@ -945,10 +957,18 @@ async function themeAndHomeFlow() {
   }
 }
 
-
 async function projectOpsEditorFlow() {
   const { window, errors, $ } = boot({
-    work_dashboard_tasks_v1: [{ id: 'p1', name: '업무', project: 'VAMS', status: '미진행', channel: '메일', createdAt: '2026-12-01T00:00:00.000Z' }]
+    work_dashboard_tasks_v1: [
+      {
+        id: 'p1',
+        name: '업무',
+        project: 'VAMS',
+        status: '미진행',
+        channel: '메일',
+        createdAt: '2026-12-01T00:00:00.000Z'
+      }
+    ]
   });
   window.document.querySelector('.tab[data-tab="ops"]').click();
   $('opsAddProject').click();
