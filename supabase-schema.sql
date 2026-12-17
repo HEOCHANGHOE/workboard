@@ -481,3 +481,325 @@ $$;
 
 revoke all on function public.work_board_ingest_github_feed(text, jsonb) from public;
 grant execute on function public.work_board_ingest_github_feed(text, jsonb) to anon, authenticated;
+
+-- ============================================================
+-- Agent bridge (v2.9.0)
+-- Lets a coding agent (Claude Code or Codex running in Ovis) read Work Board
+-- data and leave items in an inbox, using a personal connection key.
+-- The app takes items from the inbox and applies them through its normal
+-- task functions, so change history keeps working:
+--   create_task, create_meeting       -> applied right away (with undo)
+--   update_task, complete_task,
+--   delete_task, add_note             -> shown as suggestions; applied only
+--                                        after the user presses "반영"
+-- Only the SHA-256 hash of a key is stored. Keys are made in the app
+-- (관리 > Ovis 연결). Safe to run more than once.
+-- ============================================================
+create table if not exists public.work_board_agent_tokens (
+  token_hash text primary key check (token_hash ~ '^[0-9a-f]{64}$'),
+  user_id uuid not null references auth.users(id) on delete cascade,
+  label text check (label is null or char_length(label) <= 60),
+  created_at timestamptz not null default now(),
+  last_used_at timestamptz,
+  revoked_at timestamptz
+);
+
+create index if not exists work_board_agent_tokens_user_idx
+on public.work_board_agent_tokens (user_id);
+
+alter table public.work_board_agent_tokens enable row level security;
+revoke all on public.work_board_agent_tokens from anon, authenticated;
+grant select on public.work_board_agent_tokens to authenticated;
+
+drop policy if exists "Users can read their agent keys" on public.work_board_agent_tokens;
+create policy "Users can read their agent keys"
+on public.work_board_agent_tokens
+for select
+to authenticated
+using (auth.uid() = user_id);
+
+create table if not exists public.work_board_agent_inbox (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users(id) on delete cascade,
+  kind text not null check (
+    kind in ('create_task', 'update_task', 'complete_task', 'delete_task', 'add_note', 'create_meeting')
+  ),
+  payload jsonb not null check (jsonb_typeof(payload) = 'object' and octet_length(payload::text) <= 20000),
+  status text not null default 'new' check (status in ('new', 'pending', 'applied', 'dismissed')),
+  source text check (source is null or char_length(source) <= 60),
+  note text check (note is null or char_length(note) <= 300),
+  created_at timestamptz not null default now(),
+  claimed_at timestamptz,
+  resolved_at timestamptz
+);
+
+create index if not exists work_board_agent_inbox_user_status_idx
+on public.work_board_agent_inbox (user_id, status, created_at);
+
+alter table public.work_board_agent_inbox enable row level security;
+revoke all on public.work_board_agent_inbox from anon, authenticated;
+grant select, delete on public.work_board_agent_inbox to authenticated;
+
+drop policy if exists "Approved users can read their agent inbox" on public.work_board_agent_inbox;
+create policy "Approved users can read their agent inbox"
+on public.work_board_agent_inbox
+for select
+to authenticated
+using (auth.uid() = user_id and public.work_board_is_approved(auth.uid()));
+
+drop policy if exists "Approved users can delete their agent inbox" on public.work_board_agent_inbox;
+create policy "Approved users can delete their agent inbox"
+on public.work_board_agent_inbox
+for delete
+to authenticated
+using (auth.uid() = user_id and public.work_board_is_approved(auth.uid()));
+
+-- Internal: checks a key and returns its row. Not callable from the API.
+create or replace function public.work_board_agent_key(p_token text)
+returns public.work_board_agent_tokens
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  found_key public.work_board_agent_tokens;
+begin
+  if p_token is null or length(p_token) < 32 or length(p_token) > 200 then
+    raise exception 'invalid agent token' using errcode = '28000';
+  end if;
+  update public.work_board_agent_tokens t
+  set last_used_at = now()
+  where t.token_hash = encode(sha256(convert_to(p_token, 'UTF8')), 'hex')
+    and t.revoked_at is null
+  returning t.* into found_key;
+  if found_key.user_id is null or not public.work_board_is_approved(found_key.user_id) then
+    raise exception 'invalid agent token' using errcode = '28000';
+  end if;
+  return found_key;
+end;
+$$;
+
+revoke all on function public.work_board_agent_key(text) from public, anon, authenticated;
+
+create or replace function public.work_board_agent_read(p_token text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  agent_key public.work_board_agent_tokens;
+  snapshot_payload jsonb;
+  snapshot_updated timestamptz;
+  inbox_items jsonb;
+begin
+  agent_key := public.work_board_agent_key(p_token);
+  select s.payload, s.updated_at into snapshot_payload, snapshot_updated
+  from public.work_board_snapshots s
+  where s.user_id = agent_key.user_id;
+
+  select coalesce(jsonb_agg(jsonb_build_object(
+           'id', i.id, 'kind', i.kind, 'status', i.status, 'payload', i.payload,
+           'note', i.note, 'created_at', i.created_at, 'resolved_at', i.resolved_at
+         ) order by i.created_at desc), '[]'::jsonb)
+  into inbox_items
+  from (
+    select *
+    from public.work_board_agent_inbox x
+    where x.user_id = agent_key.user_id
+      and (x.status in ('new', 'pending') or x.resolved_at > now() - interval '3 days')
+    order by x.created_at desc
+    limit 50
+  ) i;
+
+  return jsonb_build_object(
+    'updated_at', snapshot_updated,
+    'data', jsonb_strip_nulls(jsonb_build_object(
+      'tasks', snapshot_payload->'data'->'work_dashboard_tasks_v1',
+      'meetings', snapshot_payload->'data'->'work_meetings_v1',
+      'projectNotes', snapshot_payload->'data'->'work_project_notes_v1',
+      'projectOps', snapshot_payload->'data'->'work_project_ops_v1',
+      'projectOrder', snapshot_payload->'data'->'work_project_order_v1',
+      'captureSettings', snapshot_payload->'data'->'work_capture_settings_v1',
+      'weeklyReports', snapshot_payload->'data'->'work_weekly_history_v1',
+      'monthlyReports', snapshot_payload->'data'->'work_monthly_history_v1'
+    )),
+    'inbox', inbox_items
+  );
+end;
+$$;
+
+revoke all on function public.work_board_agent_read(text) from public;
+grant execute on function public.work_board_agent_read(text) to anon, authenticated;
+
+create or replace function public.work_board_agent_submit(p_token text, p_items jsonb)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  agent_key public.work_board_agent_tokens;
+  item jsonb;
+  item_count integer;
+  open_count integer;
+  new_id uuid;
+  new_ids uuid[] := '{}';
+begin
+  agent_key := public.work_board_agent_key(p_token);
+  if p_items is null or jsonb_typeof(p_items) <> 'array' then
+    raise exception 'items must be a JSON array' using errcode = '22023';
+  end if;
+  item_count := jsonb_array_length(p_items);
+  if item_count < 1 or item_count > 50 then
+    raise exception 'send between 1 and 50 items' using errcode = '22023';
+  end if;
+  select count(*) into open_count
+  from public.work_board_agent_inbox x
+  where x.user_id = agent_key.user_id and x.status in ('new', 'pending');
+  if open_count + item_count > 300 then
+    raise exception 'too many open inbox items; open Work Board to apply them first' using errcode = '54000';
+  end if;
+
+  for item in select value from jsonb_array_elements(p_items) loop
+    if jsonb_typeof(item) is distinct from 'object' or jsonb_typeof(item->'payload') is distinct from 'object' then
+      raise exception 'each item needs a kind and a payload object' using errcode = '22023';
+    end if;
+    if coalesce(item->>'kind', '') not in (
+      'create_task', 'update_task', 'complete_task', 'delete_task', 'add_note', 'create_meeting'
+    ) then
+      raise exception 'unknown item kind: %', coalesce(item->>'kind', '') using errcode = '22023';
+    end if;
+    if octet_length((item->'payload')::text) > 20000 then
+      raise exception 'item payload is larger than 20000 bytes' using errcode = '22023';
+    end if;
+    insert into public.work_board_agent_inbox (user_id, kind, payload, source)
+    values (agent_key.user_id, item->>'kind', item->'payload', agent_key.label)
+    returning id into new_id;
+    new_ids := new_ids || new_id;
+  end loop;
+
+  delete from public.work_board_agent_inbox x
+  where x.user_id = agent_key.user_id
+    and x.status in ('applied', 'dismissed')
+    and x.resolved_at < now() - interval '30 days';
+
+  return jsonb_build_object('accepted', item_count, 'ids', to_jsonb(new_ids));
+end;
+$$;
+
+revoke all on function public.work_board_agent_submit(text, jsonb) from public;
+grant execute on function public.work_board_agent_submit(text, jsonb) to anon, authenticated;
+
+create or replace function public.work_board_create_agent_token(p_token_hash text, p_label text)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  active_count integer;
+begin
+  if auth.uid() is null or not public.work_board_is_approved(auth.uid()) then
+    raise exception 'approved login required' using errcode = '42501';
+  end if;
+  if p_token_hash is null or p_token_hash !~ '^[0-9a-f]{64}$' then
+    raise exception 'invalid key hash' using errcode = '22023';
+  end if;
+  select count(*) into active_count
+  from public.work_board_agent_tokens t
+  where t.user_id = auth.uid() and t.revoked_at is null;
+  if active_count >= 10 then
+    raise exception 'too many connection keys; remove an old one first' using errcode = '54000';
+  end if;
+  insert into public.work_board_agent_tokens (token_hash, user_id, label)
+  values (p_token_hash, auth.uid(), nullif(left(trim(coalesce(p_label, '')), 60), ''));
+end;
+$$;
+
+revoke all on function public.work_board_create_agent_token(text, text) from public, anon;
+grant execute on function public.work_board_create_agent_token(text, text) to authenticated;
+
+create or replace function public.work_board_revoke_agent_token(p_token_hash text)
+returns boolean
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  changed integer;
+begin
+  if auth.uid() is null then
+    raise exception 'login required' using errcode = '42501';
+  end if;
+  update public.work_board_agent_tokens t
+  set revoked_at = now()
+  where t.user_id = auth.uid() and t.token_hash = p_token_hash and t.revoked_at is null;
+  get diagnostics changed = row_count;
+  return changed > 0;
+end;
+$$;
+
+revoke all on function public.work_board_revoke_agent_token(text) from public, anon;
+grant execute on function public.work_board_revoke_agent_token(text) to authenticated;
+
+-- Hands new items to exactly one device: a second open device gets nothing.
+create or replace function public.work_board_claim_agent_items()
+returns setof public.work_board_agent_inbox
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  claimed public.work_board_agent_inbox;
+begin
+  if auth.uid() is null or not public.work_board_is_approved(auth.uid()) then
+    raise exception 'approved login required' using errcode = '42501';
+  end if;
+  for claimed in
+    update public.work_board_agent_inbox i
+    set status = 'pending', claimed_at = now()
+    where i.id in (
+      select x.id
+      from public.work_board_agent_inbox x
+      where x.user_id = auth.uid() and x.status = 'new'
+      order by x.created_at
+      limit 100
+      for update skip locked
+    )
+    returning i.*
+  loop
+    return next claimed;
+  end loop;
+end;
+$$;
+
+revoke all on function public.work_board_claim_agent_items() from public, anon;
+grant execute on function public.work_board_claim_agent_items() to authenticated;
+
+-- Marks an item applied or dismissed. Returns false when another device already did.
+create or replace function public.work_board_resolve_agent_item(p_id uuid, p_status text, p_note text default null)
+returns boolean
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  changed integer;
+begin
+  if auth.uid() is null or not public.work_board_is_approved(auth.uid()) then
+    raise exception 'approved login required' using errcode = '42501';
+  end if;
+  if p_status not in ('applied', 'dismissed') then
+    raise exception 'status must be applied or dismissed' using errcode = '22023';
+  end if;
+  update public.work_board_agent_inbox i
+  set status = p_status, resolved_at = now(), note = left(p_note, 300)
+  where i.id = p_id and i.user_id = auth.uid() and i.status in ('new', 'pending');
+  get diagnostics changed = row_count;
+  return changed > 0;
+end;
+$$;
+
+revoke all on function public.work_board_resolve_agent_item(uuid, text, text) from public, anon;
+grant execute on function public.work_board_resolve_agent_item(uuid, text, text) to authenticated;
