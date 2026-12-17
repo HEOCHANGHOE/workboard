@@ -385,7 +385,10 @@ function get(port, path) {
 }
 {
   const dir = mkdtempSync(join(tmpdir(), 'wb-site-'));
-  writeFileSync(join(dir, 'index.html'), '<!doctype html><title>WB</title>');
+  writeFileSync(
+    join(dir, 'index.html'),
+    `<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'self'; object-src 'none'; upgrade-insecure-requests" /><title>WB</title>`
+  );
   writeFileSync(join(tmpdir(), 'wb-secret.txt'), 'secret');
   const server = startServer({ port: 0, dir });
   await new Promise((r) => server.once('listening', r));
@@ -398,6 +401,10 @@ function get(port, path) {
   check(
     'serve --dir returns index.html for /',
     home.status === 200 && home.body.includes('<title>WB</title>') && home.type.startsWith('text/html')
+  );
+  check(
+    'serve drops upgrade-insecure-requests so http://localhost keeps working',
+    !home.body.includes('upgrade-insecure-requests') && home.body.includes("object-src 'none'")
   );
   check(
     'serve blocks paths outside the folder',
