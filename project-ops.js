@@ -779,7 +779,6 @@
         <div class="ops-layout">
           <div class="ops-head">
             <div>
-              <div class="card-title">PROJECT OPERATIONS</div>
               <h2>프로젝트 운영</h2>
             </div>
             <div class="ops-actions">
@@ -793,20 +792,20 @@
           <div class="ops-main-grid">
             <div class="card ops-card">
               <div class="card-head">
-                <div class="card-title">GOALS</div>
+                <div class="card-title">목표</div>
               </div>
               <div class="ops-project-list" id="opsProjectList"></div>
             </div>
             <div class="card ops-card">
               <div class="card-head">
-                <div class="card-title">MILESTONES</div>
+                <div class="card-title">마일스톤</div>
               </div>
               <div class="ops-side-list" id="opsMilestones"></div>
             </div>
           </div>
           <div class="card ops-card">
             <div class="card-head">
-              <div class="card-title">TIMELINE</div>
+              <div class="card-title">일정</div>
               <div class="ops-timeline-controls">
                 <div class="ops-view-tabs">
                   ${TIMELINE_VIEW_LIST.map((view) => `<button type="button" class="ops-view-btn" data-ops-view="${view}">${TIMELINE_VIEW_LABELS[view]}</button>`).join('')}
@@ -822,7 +821,7 @@
           </div>
           <div class="card ops-card">
             <div class="card-head">
-              <div class="card-title">RISKS & NEXT</div>
+              <div class="card-title">리스크·다음 할 일</div>
             </div>
             <div class="ops-issue-list" id="opsIssues"></div>
           </div>

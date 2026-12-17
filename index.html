@@ -3,11 +3,13 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; connect-src 'self' https://zsysapxopcxaqvxaqpxe.supabase.co https://*.supabase.co; img-src 'self' data: blob:; font-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; connect-src 'self' https://zsysapxopcxaqvxaqpxe.supabase.co https://*.supabase.co; img-src 'self' data: blob:; font-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self'; upgrade-insecure-requests" />
     <title>
       Work Board
     </title>
-    <link rel="stylesheet" href="style.css?v=20261112-2" />
+    <meta name="theme-color" content="#f2efe9" />
+    <link rel="stylesheet" href="style.css?v=20261218-1" />
+    <script src="theme.js?v=20261218-1"></script>
   </head>
   <body>
     <!-- Top navigation: title, live status, and current time. -->
@@ -21,6 +23,7 @@
           <span class="sync-state" id="syncState">로컬 모드</span>
           <button type="button" class="sync-btn primary" id="googleLoginBtn">Google 로그인</button>
           <button type="button" class="sync-btn" id="logoutBtn" hidden>로그아웃</button>
+          <button type="button" class="sync-btn theme-btn" id="themeBtn" aria-label="화면 테마"></button>
           <button type="button" class="sync-btn" id="syncMenuBtn" aria-expanded="false">관리</button>
           <div class="sync-menu" id="syncMenu" hidden>
             <button type="button" class="sync-btn" id="exportBackupBtn">내보내기</button>
@@ -179,8 +182,7 @@
               정리해서 등록
             </button>
           </div>
-          <div class="capture-result" id="captureResult">
-          </div>
+          <div class="capture-result" id="captureResult"></div>
         </div>
         <!-- Items sent by Claude Code / Codex in Ovis with the wb command (agent-inbox.js). -->
         <div class="card agent-card" id="agentInboxCard" hidden>
@@ -191,16 +193,51 @@
             </div>
             <span class="capture-status" id="agentInboxStatus" role="status" aria-live="polite"></span>
           </div>
-          <div class="capture-result agent-body" id="agentInboxBody">
-          </div>
+          <div class="capture-result agent-body" id="agentInboxBody"></div>
         </div>
         <div class="grid-2 home-layout">
-          <div class="card new-task-card">
-            <div class="card-head">
-              <div class="card-title">
-                직접 입력
+          <div class="home-priority-column">
+            <div class="card">
+              <div class="card-head">
+                <div class="card-title">
+                  오늘 할 일
+                </div>
+                <span class="card-hint">우선순위 순</span>
+              </div>
+              <div class="list-box" id="todayList">
               </div>
             </div>
+          </div>
+          <div class="home-alert-column">
+            <div class="card">
+              <div class="card-head">
+                <div class="card-title">
+                  마감 임박
+                </div>
+                <span class="card-hint">3일 이내</span>
+              </div>
+              <div class="list-box" id="dueSoonList">
+              </div>
+            </div>
+            <div class="card">
+              <div class="card-head">
+                <div class="card-title">
+                  지연
+                </div>
+              </div>
+              <div class="list-box" id="overdueList">
+              </div>
+            </div>
+          </div>
+        </div>
+        <!-- Manual entry: every field by hand. Folded by default; quick capture covers most input. -->
+        <details class="card new-task-card" id="manualEntry">
+          <summary class="card-head manual-entry-head">
+            <div class="card-title">
+              직접 입력
+            </div>
+            <span class="card-hint">항목을 하나씩 정해서 등록·수정</span>
+          </summary>
             <div class="card-body">
               <input type="hidden" id="editId" />
               <div class="field">
@@ -362,43 +399,11 @@
                 </button>
               </div>
             </div>
-          </div>
-          <div class="home-priority-column">
-            <div class="card">
-              <div class="card-head">
-                <div class="card-title">
-                  Today's Priority
-                </div>
-              </div>
-              <div class="list-box" id="todayList">
-              </div>
-            </div>
-            <div class="grid-2 alert-grid" style="grid-template-columns: 1fr 1fr;">
-              <div class="card" style="margin-bottom:0;">
-                <div class="card-head">
-                  <div class="card-title">
-                    Due Soon
-                  </div>
-                </div>
-                <div class="list-box" id="dueSoonList">
-                </div>
-              </div>
-              <div class="card" style="margin-bottom:0;">
-                <div class="card-head">
-                  <div class="card-title">
-                    Overdue
-                  </div>
-                </div>
-                <div class="list-box" id="overdueList">
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
+        </details>
         <div class="card">
           <div class="card-head">
             <div class="card-title">
-              Dashboard
+              현황
             </div>
           </div>
           <div class="kpi-grid">
@@ -470,7 +475,7 @@
           <div class="chart-grid">
             <div class="chart-card">
               <div class="chart-title">
-                STATUS DISTRIBUTION
+                상태 분포
               </div>
               <div class="mini-tab-row" id="statusTabRow">
                 <button class="mini-tab active" data-status-chart="day">
@@ -493,7 +498,7 @@
             </div>
             <div class="chart-card">
               <div class="chart-title">
-                CHANNEL COUNTS
+                채널별 건수
               </div>
               <div class="mini-tab-row" id="channelTabRow">
                 <button class="mini-tab active" data-channel-chart="week">
@@ -511,7 +516,7 @@
             </div>
             <div class="chart-card">
               <div class="chart-title">
-                LAST 7 DAYS REGISTRATION TREND
+                등록 추이
               </div>
               <div class="mini-tab-row" id="trendTabRow">
                 <button class="mini-tab active" data-trend-chart="7d">
@@ -739,7 +744,7 @@
         <div class="card">
           <div class="card-head mt-list-head">
             <div class="card-title">
-              Algo update report
+              알고리즘 업데이트 보고서
               <span class="th-count" id="ghCount"></span>
             </div>
             <div class="mt-filters">
@@ -790,7 +795,7 @@
           </div>
           <div class="card-head">
             <div class="card-title">
-              Weekly Tasks
+              이번 주 업무
             </div>
           </div>
           <div class="list-box" id="weeklyTasks">
@@ -799,7 +804,7 @@
         <div class="card">
           <div class="card-head">
             <div class="card-title">
-              Saved Weekly Reports
+              저장한 주간 리포트
             </div>
           </div>
           <div id="weeklyHistory">
@@ -828,7 +833,7 @@
           </div>
           <div class="card-head">
             <div class="card-title">
-              Monthly Tasks
+              이번 달 업무
             </div>
           </div>
           <div class="list-box" id="monthlyTasks">
@@ -837,7 +842,7 @@
         <div class="card">
           <div class="card-head">
             <div class="card-title">
-              Saved Monthly Reports
+              저장한 월간 리포트
             </div>
           </div>
           <div id="monthlyHistory">
@@ -1690,71 +1695,12 @@
         </div>
       </div>
     </div>
-    <!-- Edit-mode tweaks panel: theme, density, background tone, and accent color. -->
-    <div id="tweaksPanel">
-      <h4>
-        Tweaks
-      </h4>
-      <div class="tw-row">
-        <span class="tw-label">
-          ?? ??
-        </span>
-        <div class="tw-switch" id="twDark" data-key="dark">
-        </div>
-      </div>
-      <div class="tw-row">
-        <span class="tw-label">
-          ??? ??
-        </span>
-        <div class="tw-switch" id="twCompact" data-key="compact">
-        </div>
-      </div>
-      <div class="tw-row">
-        <span class="tw-label">
-          ?? ?
-        </span>
-        <select id="twBgTone">
-          <option value="warm">
-            Warm
-          </option>
-          <option value="cool">
-            Cool
-          </option>
-          <option value="neutral">
-            Neutral
-          </option>
-        </select>
-      </div>
-      <div class="tw-row">
-        <span class="tw-label">
-          ???
-        </span>
-        <select id="twAccent">
-          <option value="blue">
-            Blue
-          </option>
-          <option value="green">
-            Green
-          </option>
-          <option value="purple">
-            Purple
-          </option>
-          <option value="orange">
-            Orange
-          </option>
-          <option value="graphite">
-            Graphite
-          </option>
-        </select>
-      </div>
-    </div>
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.106.0/dist/umd/supabase.js" integrity="sha384-at3jkbgBWGYJtKuo3KcThCv2TCqDPWZu8tWJHxU35hgCToRWtFg41X88MYssX4eh" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
     <script src="config.js?v=20261112-1"></script>
     <script src="cloud-sync.js?v=20261111-2"></script>
     <script src="task-history.js?v=20261111-2"></script>
     <script src="app.js?v=20261112-1"></script>
     <script src="work-time.js?v=20261111-1"></script>
-    <script src="edit-mode.js?v=20261111-1"></script>
     <script src="smart-capture.js?v=20261111-2"></script>
     <script src="meetings.js?v=20261218-1"></script>
     <script src="github-reports.js?v=20261112-2"></script>

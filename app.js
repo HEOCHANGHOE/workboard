@@ -577,7 +577,14 @@
     setTaskPriorityInputs(task);
     $('saveBtn').textContent = '수정 저장';
     setTab('home');
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    const box = $('manualEntry');
+    if (box) {
+      box.open = true;
+      if (typeof box.scrollIntoView === 'function')
+        box.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    } else {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
   }
   function getFormDueTimeValue() {
     const hour12 = Number($('taskHour').value || '12');

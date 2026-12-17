@@ -884,6 +884,67 @@ async function popupReturnFlow() {
   check('popup: no errors', errors.length === 0, errors.slice(0, 3).join(' | '));
 }
 
+async function themeAndHomeFlow() {
+  {
+    const { window, errors, $ } = boot();
+    const root = window.document.documentElement;
+    check(
+      'theme: system by default (light without a dark preference)',
+      root.dataset.theme === 'light' && root.dataset.themePref === 'system'
+    );
+    $('themeBtn').click();
+    check(
+      'theme: button switches to light and saves it',
+      root.dataset.themePref === 'light' &&
+        JSON.parse(window.localStorage.getItem('wb_tweaks_v22')).theme === 'light'
+    );
+    $('themeBtn').click();
+    check('theme: then dark', root.dataset.theme === 'dark' && /다크/.test($('themeBtn').textContent));
+    $('themeBtn').click();
+    check('theme: then back to system', root.dataset.themePref === 'system');
+    check('theme: no errors', errors.length === 0, errors.slice(0, 3).join(' | '));
+  }
+  {
+    const { window } = boot({ wb_tweaks_v22: { dark: true, compact: false } });
+    check(
+      'theme: old dark tweak setting carries over',
+      window.document.documentElement.dataset.theme === 'dark'
+    );
+  }
+  {
+    const { window, errors, $ } = boot({
+      work_dashboard_tasks_v1: [
+        {
+          id: 't1',
+          name: '편집할 업무',
+          status: '미진행',
+          channel: '메일',
+          createdAt: '2026-12-01T00:00:00.000Z'
+        }
+      ]
+    });
+    const home = $('page-home');
+    const order = ['captureInput', 'agentInboxCard', 'todayList', 'manualEntry'].map((id) => {
+      const el = $(id);
+      return el ? Array.prototype.indexOf.call(home.querySelectorAll('*'), el) : -1;
+    });
+    check(
+      'home: quick capture, Claude suggestions, today, then manual entry',
+      order.every((v, i) => v >= 0 && (i === 0 || v > order[i - 1])),
+      order.join(',')
+    );
+    check('home: manual entry starts folded', $('manualEntry').open === false);
+    window.WorkBoardApp.setTab('tasks');
+    const editBtn = window.document.querySelector('[data-action="edit"][data-id="t1"]');
+    if (editBtn) editBtn.click();
+    check(
+      'home: editing a task opens the folded manual entry',
+      Boolean(editBtn) && $('manualEntry').open === true && $('taskName').value === '편집할 업무'
+    );
+    check('home: no errors', errors.length === 0, errors.slice(0, 3).join(' | '));
+  }
+}
+
 async function agentInboxFlow() {
   const seededTask = {
     id: 'task_seed_1',
@@ -1077,6 +1138,7 @@ async function agentInboxFlow() {
   await agentInboxFlow();
   await ovisConnectFlow();
   await popupReturnFlow();
+  await themeAndHomeFlow();
 
   let failed = 0;
   results.forEach((r) => {

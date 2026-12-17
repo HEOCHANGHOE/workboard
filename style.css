@@ -1032,7 +1032,7 @@ button { cursor: pointer; border: none; }
    true typographic scale, tactile micro-states.
    ============================================================ */
 
-@import url('https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500&display=swap');
+/* Fonts come from the system (Pretendard / Apple SD Gothic Neo / Noto Sans KR). The page's CSP does not allow web fonts. */
 
 :root {
   /* Gutter system — everything aligns to this */
@@ -1096,7 +1096,7 @@ button { cursor: pointer; border: none; }
 
 html, body { background: var(--bg); color: var(--ink); }
 body {
-  font-family: 'Geist', -apple-system, BlinkMacSystemFont, 'Pretendard', 'Apple SD Gothic Neo', 'Noto Sans KR', sans-serif;
+  font-family: var(--font-sans);
   font-size: 14px;
   letter-spacing: -0.005em;
   line-height: 1.5;
@@ -1173,7 +1173,7 @@ body::before {
 }
 .nav-right { display: flex; align-items: center; gap: 12px; }
 .nav-time {
-  font-family: 'Geist Mono', ui-monospace, SFMono-Regular, monospace;
+  font-family: var(--font-mono);
   font-size: 12px;
   font-weight: 400;
   color: var(--ink-2);
@@ -1219,7 +1219,7 @@ body::before {
 }
 .wt-clock-wrap { display: flex; flex-direction: column; align-items: flex-start; min-width: 90px; }
 .wt-live-time {
-  font-family: 'Geist Mono', ui-monospace, monospace;
+  font-family: var(--font-mono);
   font-size: 24px;
   font-weight: 400;
   letter-spacing: -0.035em;
@@ -1247,7 +1247,7 @@ body::before {
   min-width: auto;
 }
 .wt-val {
-  font-family: 'Geist Mono', ui-monospace, monospace;
+  font-family: var(--font-mono);
   font-size: 13px;
   font-weight: 500;
   color: var(--ink);
@@ -1529,7 +1529,7 @@ body::before {
   line-height: 1;
   font-variant-numeric: tabular-nums;
   color: var(--ink) !important;
-  font-family: 'Geist', -apple-system, sans-serif;
+  font-family: var(--font-sans);
 }
 
 /* ─── Charts ─── */
@@ -1981,7 +1981,7 @@ body::before {
   border: 0.5px solid var(--line-strong);
   border-radius: var(--radius-s);
   padding: 8px 10px;
-  font-family: 'Geist Mono', monospace;
+  font-family: var(--font-mono);
   font-size: 14px;
   background: var(--card);
   color: var(--ink);
@@ -2130,7 +2130,7 @@ body::before {
 .tw-switch.on::after { transform: translateX(14px); }
 
 /* ─── Dark mode ─── */
-.dark-mode {
+:root[data-theme="dark"] {
   --bg: #131316;
   --card: #1f1f23;
   --card-2: #18181c;
@@ -2153,17 +2153,23 @@ body::before {
   --red-soft: rgba(232,114,114,0.14);
   --purple: #ab85e0;
   --purple-soft: rgba(171,133,224,0.14);
+  --blue-border: rgba(107,148,245,0.3);
+  --gray: #8b8b93;
+  --gray-bg: rgba(255,255,255,0.07);
+  --shadow: 0 0.5px 0 rgba(0,0,0,0.3), 0 1px 2px rgba(0,0,0,0.3), 0 10px 30px -14px rgba(0,0,0,0.6);
+  --shadow-modal: 0 28px 90px rgba(0,0,0,0.6), 0 4px 16px rgba(0,0,0,0.4);
+  --shadow-pop: 0 6px 28px rgba(0,0,0,0.5), 0 1px 3px rgba(0,0,0,0.4);
 }
-.dark-mode .btn-primary { background: linear-gradient(180deg, #f0ede6 0%, #d5d2cb 100%); color: #131316; }
-.dark-mode .pill.active,
-.dark-mode .mini-tab.active,
-.dark-mode .wm-tab-btn.active,
-.dark-mode .page-btn.active,
-.dark-mode .wm-btn-save,
-.dark-mode .wt-pop-save,
-.dark-mode .tw-switch.on { background: #f0ede6; color: #131316; border-color: #f0ede6; }
-.dark-mode .tab.active { color: #f0ede6; border-bottom-color: #f0ede6; }
-.dark-mode .nav-title::before { background: linear-gradient(135deg, #f0ede6 0%, #aaa79f 100%); }
+:root[data-theme="dark"] .btn-primary { background: linear-gradient(180deg, #f0ede6 0%, #d5d2cb 100%); color: #131316; }
+:root[data-theme="dark"] .pill.active,
+:root[data-theme="dark"] .mini-tab.active,
+:root[data-theme="dark"] .wm-tab-btn.active,
+:root[data-theme="dark"] .page-btn.active,
+:root[data-theme="dark"] .wm-btn-save,
+:root[data-theme="dark"] .wt-pop-save,
+:root[data-theme="dark"] .tw-switch.on { background: #f0ede6; color: #131316; border-color: #f0ede6; }
+:root[data-theme="dark"] .tab.active { color: #f0ede6; border-bottom-color: #f0ede6; }
+:root[data-theme="dark"] .nav-title::before { background: linear-gradient(135deg, #f0ede6 0%, #aaa79f 100%); }
 
 /* ─── Compact density ─── */
 .density-compact .wrap { padding-top: 16px; padding-bottom: 40px; }
@@ -3390,7 +3396,7 @@ body::before {
 .gh-status:empty { display: none; }
 .gh-status:not(:empty) { padding-top: 10px; }
 .gh-repo-table td, .gh-repo-table th { white-space: nowrap; }
-.gh-repo-table code, .gh-detail code { font-family: Consolas, ui-monospace, monospace; font-size: 12px; color: var(--ink-2); }
+.gh-repo-table code, .gh-detail code { font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); }
 .gh-repo-row { cursor: pointer; }
 .gh-repo-row:hover { background: var(--line-soft); }
 .gh-repo-row.active { background: var(--accent-soft); }
@@ -3456,10 +3462,10 @@ body::before {
 .ovis-code-row .input { flex: 1; min-width: 0; }
 .ovis-code {
   flex: 1; min-width: 0; overflow-x: auto; white-space: nowrap;
-  font-family: 'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px;
+  font-family: var(--font-mono); font-size: 12px;
   padding: 9px 12px; border-radius: var(--radius-m); background: var(--card-2); border: 1px solid var(--line); color: var(--ink);
 }
-.ovis-key-input { font-family: 'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; }
+.ovis-key-input { font-family: var(--font-mono); font-size: 13px; }
 .ovis-new-key { margin-top: 12px; padding: 12px; border-radius: var(--radius-m); background: var(--accent-soft); }
 .ovis-new-key[hidden] { display: none; }
 .ovis-key-row { display: flex; align-items: center; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--line-soft); }
@@ -3467,4 +3473,135 @@ body::before {
 .ovis-key-label { font-size: 14px; color: var(--ink); }
 .ovis-key-meta { font-size: 12px; color: var(--ink-3); }
 .ovis-empty { font-size: 13px; color: var(--ink-3); padding: 6px 0; }
-.helper-text code, .ovis-step code { font-family: 'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; padding: 1px 5px; border-radius: 5px; background: var(--card-3); }
+.helper-text code, .ovis-step code { font-family: var(--font-mono); font-size: 12px; padding: 1px 5px; border-radius: 5px; background: var(--card-3); }
+
+/* ============================================================
+   v2.9.0 — one type system, real light/dark themes, compact header,
+   home focused on "빠른 입력 → Claude 제안 → 오늘 할 일", Ovis panel width
+   ============================================================ */
+:root {
+  --font-sans: 'Pretendard Variable', Pretendard, -apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo', 'Noto Sans KR', 'Segoe UI', 'Malgun Gothic', sans-serif;
+  --font-mono: ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Consolas, monospace;
+  --surface-veil: rgba(255,255,255,0.72);
+  --menu-bg: rgba(255,255,255,0.96);
+}
+:root[data-theme="dark"] {
+  --surface-veil: rgba(255,255,255,0.04);
+  --menu-bg: rgba(31,31,35,0.98);
+  --card-alt: var(--card-2);
+}
+body { font-family: var(--font-sans); }
+::selection { background: var(--accent-soft); }
+
+/* Section titles: Korean reads better without tracking and capitals. */
+.card-title {
+  font-size: 13.5px;
+  font-weight: 650;
+  color: var(--ink);
+  letter-spacing: -0.01em;
+  text-transform: none;
+}
+.card-hint { font-size: 12px; color: var(--ink-3); white-space: nowrap; }
+
+/* Light-only surfaces that broke in dark mode. */
+.sync-btn { background: var(--surface-veil); }
+.sync-menu { background: var(--menu-bg); }
+:root[data-theme="dark"] .sync-btn.primary { color: #131316; background: var(--accent); border-color: var(--accent); }
+:root[data-theme="dark"] body::before { opacity: 0.4; }
+:root[data-theme="dark"] .input,
+:root[data-theme="dark"] .select,
+:root[data-theme="dark"] .textarea { background: var(--card-2); color: var(--ink); border-color: var(--line-strong); }
+:root[data-theme="dark"] .input::placeholder,
+:root[data-theme="dark"] .textarea::placeholder { color: var(--ink-3); }
+:root[data-theme="dark"] input[type="date"],
+:root[data-theme="dark"] input[type="time"] { color-scheme: dark; }
+:root[data-theme="dark"] .modal { background: rgba(0,0,0,0.55); }
+:root[data-theme="dark"] .btn-secondary { background: var(--card-2); color: var(--ink); border-color: var(--line-strong); }
+
+/* Theme button in the top bar. */
+.theme-btn { display: inline-flex; align-items: center; gap: 5px; }
+.theme-btn svg { width: 13px; height: 13px; flex: 0 0 auto; }
+
+/* Home: quick capture, Claude suggestions, then today. */
+.home-layout {
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 0.7fr);
+  align-items: start;
+}
+.home-priority-column,
+.home-alert-column { display: flex; flex-direction: column; gap: 18px; min-width: 0; }
+.home-priority-column > .card,
+.home-alert-column > .card { margin-bottom: 0; }
+.home-priority-column > .card:first-child #todayList { flex: 0 1 auto; min-height: 0; max-height: 560px; }
+.home-alert-column .list-box { max-height: 260px; }
+@media (max-width: 980px) {
+  .home-layout { grid-template-columns: 1fr; }
+}
+
+/* Manual entry folds away; editing a task opens it. */
+details.new-task-card { height: auto; order: initial; margin-bottom: 18px; }
+details.new-task-card > summary { list-style: none; cursor: pointer; user-select: none; }
+details.new-task-card > summary::-webkit-details-marker { display: none; }
+details.new-task-card > summary .card-title::after {
+  content: '';
+  display: inline-block;
+  width: 7px; height: 7px;
+  margin-left: 10px;
+  border-right: 1.5px solid var(--ink-3);
+  border-bottom: 1.5px solid var(--ink-3);
+  transform: translateY(-3px) rotate(45deg);
+  transition: transform 0.18s ease;
+}
+details.new-task-card[open] > summary .card-title::after { transform: translateY(0) rotate(-135deg); }
+details.new-task-card:not([open]) > summary { border-bottom: 0; }
+details.new-task-card[open] .card-body { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 18px; }
+details.new-task-card[open] .card-body > * { grid-column: 1 / -1; }
+@media (min-width: 981px) {
+  details.new-task-card[open] .card-body > .field:has(#taskName),
+  details.new-task-card[open] .card-body > .field:has(#taskCollaborators) { grid-column: auto; }
+}
+
+/* Narrow screens and the Ovis side panel (about 400–600px). */
+@media (max-width: 760px) {
+  .nav-time, .nav-live { display: none; }
+  .theme-btn-label { display: none; }
+  .theme-btn { padding: 5px 8px; }
+  .sync-state { max-width: 110px; }
+
+  .wt-bar { flex-wrap: nowrap; gap: 12px; padding-top: 8px; padding-bottom: 8px; }
+  .wt-clock-wrap { min-width: 0; }
+  .wt-live-time { font-size: 18px; }
+  .wt-live-date, .wt-divider, .wt-progress-wrap, .wt-status-row + .wt-status-row { display: none; }
+  .wt-status-wrap { min-width: 0; flex: 1 1 auto; }
+  .wt-status-row { flex-wrap: nowrap; overflow: hidden; white-space: nowrap; }
+  .wt-btn-group { margin-left: auto; flex: 0 0 auto; }
+  .btn-ci, .btn-co { padding: 7px 14px; }
+
+  .grid-2 { gap: 14px; margin-bottom: 14px; }
+  .home-priority-column, .home-alert-column { gap: 14px; }
+  .card-hint { display: none; }
+}
+@media (max-width: 600px) {
+  .capture-foot .capture-hint { display: none; }
+  .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+.home-priority-column { order: 0; }
+.home-alert-column { order: 1; }
+
+/* One-line top bar on narrow screens and in the Ovis panel. */
+@media (max-width: 760px) {
+  .nav { flex-wrap: nowrap; align-items: center; min-height: 52px; padding: 8px 12px; }
+  .app-version { display: none; }
+  .nav-right { flex-wrap: nowrap; }
+  .sync-tools { order: 0; flex: 0 1 auto; width: auto; display: flex; flex-wrap: nowrap; gap: 6px; padding-top: 0; }
+  .sync-state { width: auto; max-width: 96px; padding: 5px 8px; grid-column: auto; }
+  .sync-btn { width: auto; min-height: 32px; padding: 6px 10px; }
+  .sync-menu {
+    position: absolute; top: calc(100% + 8px); right: 0;
+    width: 200px; grid-template-columns: 1fr;
+    background: var(--menu-bg); box-shadow: var(--shadow-pop);
+  }
+  .sync-menu .sync-btn { width: 100%; text-align: left; }
+}
+@media (max-width: 420px) {
+  .sync-state { max-width: 72px; }
+}
