@@ -3427,3 +3427,16 @@ body::before {
 }
 .mt-filters [hidden] { display: none !important; }
 .gh-run-text p { margin: 0 0 6px; }
+
+/* ─── Claude 제안 (agent inbox, v2.9.0) ─── */
+.agent-card[hidden] { display: none !important; }
+.agent-card .capture-title { display: inline-flex; align-items: center; gap: 8px; }
+.agent-source {
+  font-size: 11px; font-weight: 600; letter-spacing: 0.02em;
+  padding: 2px 8px; border-radius: 999px;
+  color: var(--accent); background: var(--accent-soft);
+}
+.agent-card .capture-result:not(:empty) { margin-top: 8px; }
+.agent-head-actions { display: inline-flex; gap: 12px; }
+.text-link.muted { color: var(--ink-3); }
+.mt-participants { margin-top: 10px; font-size: 13px; color: var(--ink-2); }

@@ -82,6 +82,7 @@
       decisions: strings(raw?.decisions, 40, 600),
       actionItems,
       openIssues: strings(raw?.openIssues, 40, 600),
+      participants: strings(raw?.participants, 30, 40),
       rawLength: Number(raw?.rawLength) || 0,
       fileName: String(raw?.fileName || '').slice(0, 200),
       createdAt: raw?.createdAt || new Date().toISOString(),
@@ -507,7 +508,10 @@
     ].join('');
     const raw = rawShown.get(meeting.id);
     const body = meeting.organized
-      ? listHtml('요약', meeting.summary) +
+      ? (meeting.participants.length
+          ? `<div class="mt-participants">참석: ${escapeHtml(meeting.participants.join(', '))}</div>`
+          : '') +
+        listHtml('요약', meeting.summary) +
         listHtml('결정사항', meeting.decisions) +
         actions +
         listHtml('남은 이슈', meeting.openIssues)
@@ -706,7 +710,49 @@
     render();
   }
 
-  window.WorkBoardMeetings = { render, cleanTranscript };
+  // Adds an already-organized meeting from outside (the agent inbox) and registers
+  // the user's own action items as tasks, like the "정리해서 저장" button does.
+  function addMeeting(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    loadMeetings();
+    const meeting = normalizeMeeting(
+      {
+        ...raw,
+        id: `meet_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        kind: 'memo',
+        organized: true,
+        rawLength: 0,
+        fileName: '',
+        createdAt: undefined,
+        updatedAt: undefined
+      },
+      0
+    );
+    if (!String(raw.title || '').trim()) return null;
+    meeting.actionItems.forEach((item) => {
+      item.taskId = '';
+    });
+    const mine = meeting.actionItems
+      .map((item, index) => (item.mine ? index : -1))
+      .filter((index) => index >= 0);
+    registerActionItems(meeting, mine);
+    meetings.unshift(meeting);
+    saveMeetings();
+    render();
+    return JSON.parse(JSON.stringify(meeting));
+  }
+
+  function removeMeeting(meetingId) {
+    loadMeetings();
+    const before = meetings.length;
+    meetings = meetings.filter((meeting) => meeting.id !== String(meetingId));
+    if (meetings.length === before) return false;
+    saveMeetings();
+    render();
+    return true;
+  }
+
+  window.WorkBoardMeetings = { render, cleanTranscript, addMeeting, removeMeeting };
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
   else init();

@@ -181,6 +181,18 @@
           <div class="capture-result" id="captureResult">
           </div>
         </div>
+        <!-- Items sent by Claude Code / Codex in Ovis with the wb command (agent-inbox.js). -->
+        <div class="card agent-card" id="agentInboxCard" hidden>
+          <div class="capture-head">
+            <div class="capture-title">
+              Claude 제안
+              <span class="agent-source">Ovis</span>
+            </div>
+            <span class="capture-status" id="agentInboxStatus" role="status" aria-live="polite"></span>
+          </div>
+          <div class="capture-result agent-body" id="agentInboxBody">
+          </div>
+        </div>
         <div class="grid-2 home-layout">
           <div class="card new-task-card">
             <div class="card-head">
@@ -1683,8 +1695,9 @@
     <script src="work-time.js?v=20261111-1"></script>
     <script src="edit-mode.js?v=20261111-1"></script>
     <script src="smart-capture.js?v=20261111-2"></script>
-    <script src="meetings.js?v=20261111-2"></script>
+    <script src="meetings.js?v=20261218-1"></script>
     <script src="github-reports.js?v=20261112-2"></script>
+    <script src="agent-inbox.js?v=20261218-1"></script>
     <script src="project-notes.js?v=20260514-2"></script>
     <script src="report-format.js?v=20261111-1"></script>
     <script src="project-ops.js?v=20260612-2"></script>

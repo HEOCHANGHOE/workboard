@@ -710,6 +710,237 @@ async function githubFlow() {
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+// Fake Supabase for the agent inbox (RPCs + the inbox table).
+function fakeInbox(window, rows, options = {}) {
+  const calls = [];
+  window.WorkBoardCloud = {
+    isReady: () => true,
+    getUserId: () => 'user-1',
+    getClient: () => ({
+      rpc: async (name, args) => {
+        calls.push({ name, args });
+        if (options.missing)
+          return { data: null, error: { code: 'PGRST202', message: 'Could not find the function' } };
+        if (name === 'work_board_claim_agent_items') {
+          const claimed = rows.filter((r) => r.status === 'new');
+          claimed.forEach((r) => {
+            r.status = 'pending';
+            r.claimed_at = new Date().toISOString();
+          });
+          return { data: claimed.map((r) => ({ ...r })), error: null };
+        }
+        if (name === 'work_board_resolve_agent_item') {
+          const row = rows.find((r) => r.id === args.p_id);
+          if (!row || !['new', 'pending'].includes(row.status) || options.alreadyResolved)
+            return { data: false, error: null };
+          row.status = args.p_status;
+          row.note = args.p_note;
+          return { data: true, error: null };
+        }
+        return { data: null, error: { message: 'unexpected rpc ' + name } };
+      },
+      from: () => {
+        const q = { filters: {} };
+        q.select = () => q;
+        q.eq = (col, value) => {
+          q.filters[col] = value;
+          return q;
+        };
+        q.order = () => q;
+        q.limit = async () => ({
+          data: rows.filter((r) => r.status === q.filters.status).map((r) => ({ ...r })),
+          error: null
+        });
+        return q;
+      }
+    })
+  };
+  return calls;
+}
+
+async function agentInboxFlow() {
+  const seededTask = {
+    id: 'task_seed_1',
+    name: '기존 업무',
+    project: 'VAMS',
+    status: '미진행',
+    dueDate: '2030-01-10',
+    dueTime: '오후 06:00',
+    channel: '메일',
+    impact: 2,
+    urgency: 2,
+    linkage: 1,
+    createdAt: '2026-12-01T00:00:00.000Z'
+  };
+  // Not signed in: nothing happens, nothing breaks.
+  {
+    const { window, errors, $ } = boot({ work_dashboard_tasks_v1: [seededTask] });
+    const n = await window.WorkBoardAgentInbox.poll();
+    check('agent: signed out poll does nothing', n === 0 && $('agentInboxCard').hidden === true);
+    check('agent: signed out no errors', errors.length === 0, errors.slice(0, 3).join(' | '));
+  }
+  const { window, errors, $ } = boot({ work_dashboard_tasks_v1: [seededTask] });
+  const now = new Date().toISOString();
+  const row = (id, kind, payload) => ({
+    id,
+    kind,
+    payload,
+    status: 'new',
+    source: 'Ovis',
+    created_at: now,
+    claimed_at: null
+  });
+  const rows = [
+    row('a1', 'create_task', {
+      name: 'VAMS 회신',
+      project: 'VAMS',
+      dueDate: '2030-01-20',
+      dueTime: '15:00',
+      channel: '메일',
+      impact: 3
+    }),
+    row('a2', 'create_task', { name: '도면 검토', channel: '카톡', status: '없는상태', dueDate: '내일' }),
+    row('a3', 'update_task', {
+      taskId: 'task_seed_1',
+      changes: { status: '진행중', dueDate: '2030-01-12' },
+      reason: '착수'
+    }),
+    row('a4', 'complete_task', { taskId: 'task_gone', outcome: '완료' }),
+    row('a5', 'drop_table', { name: 'x' }),
+    row('a6', 'create_task', { name: '   ' }),
+    row('a7', 'add_note', { project: 'VAMS', progress: '보완 2건 회신', status: '주의' })
+  ];
+  const calls = fakeInbox(window, rows);
+  await window.WorkBoardAgentInbox.poll();
+  const tasks = tasksOf(window);
+  const created = tasks.filter((t) => ['VAMS 회신', '도면 검토'].includes(t.name));
+  check(
+    'agent: new tasks applied right away',
+    created.length === 2,
+    JSON.stringify(tasks.map((t) => t.name))
+  );
+  const vams = tasks.find((t) => t.name === 'VAMS 회신');
+  check(
+    'agent: 24h time stored the app way',
+    vams && vams.dueTime === '오후 03:00' && vams.dueDate === '2030-01-20'
+  );
+  const loose = tasks.find((t) => t.name === '도면 검토');
+  check(
+    'agent: unknown channel/status/date values dropped safely',
+    loose && loose.channel === '기타' && loose.status === '미진행' && !loose.dueDate
+  );
+  check(
+    'agent: creates marked applied',
+    rows[0].status === 'applied' && rows[1].status === 'applied' && /^task:/.test(rows[0].note)
+  );
+  check('agent: malformed items dismissed', rows[4].status === 'dismissed' && rows[5].status === 'dismissed');
+  check(
+    'agent: existing task untouched before 반영',
+    tasks.find((t) => t.id === 'task_seed_1').status === '미진행'
+  );
+  check(
+    'agent: suggestions listed',
+    window.WorkBoardAgentInbox.pending().length === 3 &&
+      /확인이 필요한 제안 3건/.test($('agentInboxBody').textContent)
+  );
+  check(
+    'agent: card visible with undo',
+    $('agentInboxCard').hidden === false && /되돌리기/.test($('agentInboxBody').textContent)
+  );
+  check(
+    'agent: suggestion shows before › after',
+    /상태 미진행 › 진행중/.test($('agentInboxBody').textContent)
+  );
+
+  $('agentInboxBody').querySelector('[data-agent-action="accept"][data-id="a3"]').click();
+  await wait(30);
+  const patched = tasksOf(window).find((t) => t.id === 'task_seed_1');
+  check(
+    'agent: 반영 applies the change',
+    patched.status === '진행중' && patched.dueDate === '2030-01-12' && rows[2].status === 'applied'
+  );
+  check(
+    'agent: change history recorded',
+    historyOf(window).some((e) => e.taskId === 'task_seed_1')
+  );
+
+  $('agentInboxBody').querySelector('[data-agent-action="accept"][data-id="a4"]').click();
+  await wait(30);
+  check(
+    'agent: suggestion for a deleted task is dismissed',
+    rows[3].status === 'dismissed' && /찾을 수 없/.test(rows[3].note)
+  );
+
+  $('agentInboxBody').querySelector('[data-agent-action="accept"][data-id="a7"]').click();
+  await wait(30);
+  const notes = JSON.parse(window.localStorage.getItem('work_project_notes_v1') || '{}');
+  check(
+    'agent: project note appended',
+    /보완 2건 회신/.test(notes.VAMS?.progress || '') && notes.VAMS.status === '주의'
+  );
+
+  $('agentInboxBody').querySelector('[data-agent-action="undo"]').click();
+  await wait(10);
+  check(
+    'agent: undo removes the tasks Claude added',
+    !tasksOf(window).some((t) => ['VAMS 회신', '도면 검토'].includes(t.name))
+  );
+
+  // Meeting with one of my action items and one for someone else.
+  rows.push(
+    row('m1', 'create_meeting', {
+      title: 'VAMS 회의',
+      date: '2026-12-17',
+      project: 'VAMS',
+      participants: ['허창회'],
+      summary: ['요약'],
+      decisions: ['결정'],
+      actionItems: [
+        { name: '교수님 보고', dueDate: '2030-01-05', mine: true },
+        { name: '재발급 요청', owner: '정진욱', mine: false }
+      ]
+    })
+  );
+  await window.WorkBoardAgentInbox.poll();
+  const meetings = JSON.parse(window.localStorage.getItem('work_meetings_v1') || '[]');
+  check(
+    'agent: meeting saved as organized',
+    meetings.length === 1 && meetings[0].organized && meetings[0].participants[0] === '허창회'
+  );
+  check(
+    'agent: only my action item became a task',
+    tasksOf(window)
+      .filter((t) => t.channel === '회의')
+      .map((t) => t.name)
+      .join() === '교수님 보고'
+  );
+
+  // Another device already handled a suggestion.
+  rows.push(row('b1', 'delete_task', { taskId: 'task_seed_1', reason: '중복' }));
+  await window.WorkBoardAgentInbox.poll();
+  rows.find((r) => r.id === 'b1').status = 'applied';
+  $('agentInboxBody').querySelector('[data-agent-action="accept"][data-id="b1"]').click();
+  await wait(30);
+  check(
+    'agent: item handled elsewhere is not applied twice',
+    tasksOf(window).some((t) => t.id === 'task_seed_1') && /다른 기기/.test($('agentInboxStatus').textContent)
+  );
+  check('agent: no errors', errors.length === 0, errors.slice(0, 3).join(' | '));
+
+  // SQL not applied yet: the feature switches itself off quietly.
+  {
+    const b = boot();
+    fakeInbox(b.window, [], { missing: true });
+    await b.window.WorkBoardAgentInbox.poll();
+    check(
+      'agent: missing SQL turns the inbox off quietly',
+      b.window.WorkBoardAgentInbox.isAvailable() === false && b.errors.length === 0,
+      b.errors.join(' | ')
+    );
+  }
+  void calls;
+}
+
 (async () => {
   await captureWithRules();
   await captureWithAi();
@@ -717,6 +948,7 @@ const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   await captureSettings();
   await meetingsFlow();
   await githubFlow();
+  await agentInboxFlow();
 
   let failed = 0;
   results.forEach((r) => {
