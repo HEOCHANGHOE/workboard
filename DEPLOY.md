@@ -160,3 +160,13 @@ supabase functions deploy workboard-ai
    `기본 규칙으로 정리`가 나오면 함수 이름, Secret, 로그인 상태를 확인합니다.
 
 함수는 로그인한 승인 사용자만 호출할 수 있습니다. 승인되지 않은 계정은 403으로 거절됩니다.
+
+## 9. Ovis 연결 (v2.9.0)
+
+Ovis의 Claude Code·Codex가 Work Board를 읽고 업무를 보내는 기능입니다. 자세한 순서는 `OVIS.md`에 있습니다.
+
+1. SQL Editor에서 `supabase-schema.sql` 전체를 다시 실행합니다. `work_board_agent_tokens`, `work_board_agent_inbox` 테이블과 연결용 함수가 추가됩니다.
+2. Authentication > URL Configuration > Redirect URLs에 `http://localhost:4173/**`를 추가합니다 (Ovis 패널 로그인용).
+3. 앱의 관리 > Ovis 연결에서 연결 키를 만들고, 에이전트를 쓰는 컴퓨터에서 `wb login`으로 등록합니다.
+
+API 키(8번)는 필요 없습니다. 정리는 Ovis의 Claude Code가 구독으로 합니다.

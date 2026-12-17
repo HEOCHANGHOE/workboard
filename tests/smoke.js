@@ -945,6 +945,18 @@ async function themeAndHomeFlow() {
   }
 }
 
+
+async function projectOpsEditorFlow() {
+  const { window, errors, $ } = boot({
+    work_dashboard_tasks_v1: [{ id: 'p1', name: '업무', project: 'VAMS', status: '미진행', channel: '메일', createdAt: '2026-12-01T00:00:00.000Z' }]
+  });
+  window.document.querySelector('.tab[data-tab="ops"]').click();
+  $('opsAddProject').click();
+  check('ops: new entry hides the delete button', $('opsDeleteMeta').style.display === 'none');
+  check('ops: project name suggests task projects', /value="VAMS"/.test($('opsProjectNameList').innerHTML));
+  check('ops: no errors', errors.length === 0, errors.slice(0, 3).join(' | '));
+}
+
 async function agentInboxFlow() {
   const seededTask = {
     id: 'task_seed_1',
@@ -1139,6 +1151,7 @@ async function agentInboxFlow() {
   await ovisConnectFlow();
   await popupReturnFlow();
   await themeAndHomeFlow();
+  await projectOpsEditorFlow();
 
   let failed = 0;
   results.forEach((r) => {

@@ -10,6 +10,9 @@ https://heochanghoe.github.io/workboard/
 
 ## 주요 기능
 
+- Ovis 연결: Ovis의 Claude Code·Codex가 `wb` 명령으로 업무를 읽고 등록·정리 (설정은 `OVIS.md`)
+- Claude 제안: 에이전트가 보낸 새 업무·회의록은 바로 등록, 수정·완료·삭제·운영노트는 홈에서 "반영"을 눌러야 적용
+- 화면 테마: 시스템 / 라이트 / 다크 (헤더 버튼)
 - 빠른 입력: 한 줄로 적으면 프로젝트, 채널, 마감, 우선도를 자동으로 채워 등록
 - Github 관리: 매일 07:00 알고리즘 업데이트 검토 보고서 루틴의 저장소 현황, 일일 실행 이력, 보고서 요약 조회
 - 회의록: 녹음 텍스트나 메모를 요약, 결정사항, 액션아이템으로 정리하고 프로젝트별/날짜별 조회
@@ -27,6 +30,11 @@ https://heochanghoe.github.io/workboard/
 - `index.html`: 화면 구조와 앱 진입점
 - `style.css`: 디자인, 레이아웃, 모바일 대응 스타일
 - `app.js`: 업무, 리포트, 차트 로직
+- `theme.js`: 화면 테마(시스템/라이트/다크)와 촘촘한 보기 설정. `<head>`에서 먼저 실행해 깜빡임 없이 적용
+- `agent-inbox.js`: 에이전트 받은 편지함 처리 (Claude 제안 카드, 되돌리기, 반영/무시)
+- `ovis-connect.js`: 관리 > Ovis 연결 (연결 키 만들기·끊기, 설치 안내)
+- `tools/ovis/wb.mjs`, `tools/ovis/lib.mjs`: 에이전트용 `wb` 명령 (Node 18+ / Bun, 의존성 없음)
+- `tools/ovis/install.sh`, `tools/ovis/skill/SKILL.md`: `wb` 설치 스크립트와 Claude Code 스킬
 - `smart-capture.js`: 빠른 입력 (기본 규칙 해석, AI 연동, 입력 설정)
 - `meetings.js`: 회의록 정리, 저장, 조회
 - `github-reports.js`: Github 관리 탭. 보고서 피드를 가져와 Supabase `work_board_github_feed`(사용자별, RLS)에 저장
@@ -35,7 +43,6 @@ https://heochanghoe.github.io/workboard/
 - `supabase/functions/workboard-ai/index.ts`: Claude API를 호출하는 서버 함수 (API 키 보관 위치)
 - `task-history.js`: 업무 변경 이력 자동 기록과 표시
 - `work-time.js`: 출근, 퇴근, 근무 시간 기록
-- `edit-mode.js`: 화면 표시 옵션 저장과 적용
 - `project-ops.js`, `project-notes.js`: 프로젝트 운영 타임라인과 운영노트
 - `report-format.js`: 주간/월간 리포트 서식
 - `cloud-sync.js`: Google 로그인, Supabase 동기화, 백업/복원 로직
@@ -72,7 +79,7 @@ https://heochanghoe.github.io/workboard/
 
 ```bash
 npm install      # jsdom, prettier, typescript 설치
-npm test         # 화면 흐름, 입력 해석 규칙, 서버 함수 로직을 검증
+npm test         # SQL 보안 규칙, wb 명령, 입력 해석 규칙, 서버 함수, 화면 흐름을 검증
 npm run format   # 코드 줄 정리
 ```
 

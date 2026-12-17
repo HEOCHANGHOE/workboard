@@ -849,7 +849,8 @@
             <div class="ops-form-grid">
               <div class="field">
                 <label class="label" for="opsProjectName">프로젝트명</label>
-                <input id="opsProjectName" class="input" type="text" placeholder="프로젝트명">
+                <input id="opsProjectName" class="input" type="text" placeholder="프로젝트명 (업무의 프로젝트에서 고르거나 새로 입력)" list="opsProjectNameList" autocomplete="off">
+                <datalist id="opsProjectNameList"></datalist>
               </div>
               <div class="field">
                 <label class="label" for="opsOwner">담당PM</label>
@@ -1032,6 +1033,18 @@
     $('opsGoal').value = project.goal;
     $('opsNextAction').value = project.nextAction;
     $('opsIssue').value = project.issue;
+    // A new entry has nothing to delete yet.
+    const deleteButton = $('opsDeleteMeta');
+    if (deleteButton) deleteButton.style.display = name ? '' : 'none';
+    // Offer the project names already used by tasks so spellings stay the same.
+    const list = $('opsProjectNameList');
+    if (list) {
+      const taskProjects = window.WorkBoardApp?.getProjectNames?.() || [];
+      list.innerHTML = Array.from(new Set([...taskProjects, ...names]))
+        .filter(Boolean)
+        .map((item) => `<option value="${escapeHtml(item)}"></option>`)
+        .join('');
+    }
 
     const stageList = $('opsStageList');
     stageList.innerHTML = '';

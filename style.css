@@ -3611,3 +3611,7 @@ details.new-task-card[open] .card-body > * { grid-column: 1 / -1; }
   .sync-btn { padding: 6px 8px; }
   .wt-live-extra { display: none; }
 }
+.agent-card { margin-bottom: 18px; padding: 16px var(--gutter) 14px; border: 1px solid var(--accent-soft); }
+.agent-card .capture-head { margin-bottom: 4px; align-items: center; }
+.agent-card .capture-status { text-align: right; }
+.agent-card .capture-result:not(:empty) { border-top: 0; padding-top: 0; }
