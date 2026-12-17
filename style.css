@@ -3605,3 +3605,9 @@ details.new-task-card[open] .card-body > * { grid-column: 1 / -1; }
 @media (max-width: 420px) {
   .sync-state { max-width: 72px; }
 }
+.sync-btn, .wt-live-time { white-space: nowrap; }
+@media (max-width: 420px) {
+  .nav { gap: 6px; padding: 8px 10px; }
+  .sync-btn { padding: 6px 8px; }
+  .wt-live-extra { display: none; }
+}
