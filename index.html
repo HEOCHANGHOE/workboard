@@ -26,6 +26,7 @@
             <button type="button" class="sync-btn" id="exportBackupBtn">내보내기</button>
             <button type="button" class="sync-btn" id="importBackupBtn">가져오기</button>
             <button type="button" class="sync-btn" id="restoreSafetyBackupBtn">복구 지점</button>
+            <button type="button" class="sync-btn" id="ovisConnectBtn">Ovis 연결</button>
             <button type="button" class="sync-btn" id="userManageBtn" hidden>사용자 관리</button>
             <button type="button" class="sync-btn" id="cloudPullBtn" hidden>불러오기</button>
             <button type="button" class="sync-btn" id="cloudPushBtn" hidden>올리기</button>
@@ -1396,6 +1397,66 @@
         </div>
       </div>
     </div>
+    <!-- Ovis connection: keys for the wb command used by Claude Code / Codex (ovis-connect.js). -->
+    <div class="modal" id="ovisModal">
+      <div class="modal-box ovis-modal-box">
+        <div class="modal-head">
+          <div>
+            <div class="modal-title">
+              Ovis 연결
+            </div>
+            <div class="modal-sub">
+              Ovis 안의 Claude Code·Codex가 이 Work Board를 읽고 업무·회의록을 보낼 수 있게 합니다.
+            </div>
+          </div>
+          <button class="modal-close" type="button" id="ovisClose" aria-label="닫기">
+            ×
+          </button>
+        </div>
+        <div class="modal-body">
+          <div class="ovis-notice" id="ovisNotice" role="status" hidden></div>
+          <div class="ovis-step">
+            <div class="ovis-step-title">1. 에이전트를 쓰는 컴퓨터에 설치</div>
+            <div class="ovis-code-row">
+              <code class="ovis-code" id="ovisInstallCommand"></code>
+              <button type="button" class="btn btn-secondary cap-small-btn" data-ovis-copy="ovisInstallCommand">복사</button>
+            </div>
+            <div class="helper-text">터미널에 붙여넣어 실행합니다. <code>wb</code> 명령과 Claude Code 스킬이 설치됩니다.</div>
+          </div>
+          <div class="ovis-step" id="ovisKeySection">
+            <div class="ovis-step-title">2. 연결 키 만들기</div>
+            <div class="ovis-code-row">
+              <input id="ovisKeyLabel" class="input" type="text" maxlength="60" placeholder="키 이름 (예: 맥북 Ovis)" />
+              <button type="button" class="btn btn-primary" id="ovisCreateKey">연결 키 만들기</button>
+            </div>
+            <div class="ovis-new-key" id="ovisNewKeyBox" hidden>
+              <div class="ovis-code-row">
+                <input id="ovisNewKey" class="input ovis-key-input" type="text" readonly aria-label="새 연결 키" />
+                <button type="button" class="btn btn-primary cap-small-btn" data-ovis-copy="ovisNewKey">복사</button>
+              </div>
+              <div class="helper-text">
+                터미널에서 <code>wb login</code>을 실행하고 이 키를 붙여넣으세요. 이 창을 닫으면 다시 볼 수 없습니다. 채팅이나 메일로 보내지 마세요.
+              </div>
+            </div>
+            <div class="ovis-step-title ovis-sub-title">사용 중인 키</div>
+            <div class="ovis-key-list" id="ovisKeyList"></div>
+          </div>
+          <div class="ovis-step">
+            <div class="ovis-step-title">3. Ovis 패널에 띄우기</div>
+            <div class="helper-text">
+              터미널에서 <code>wb serve</code>를 실행하면 <code>http://localhost:4173</code>에 Work Board가 열립니다.
+              Ovis의 Settings → File viewer → Web links를 panel로 두면 에이전트 옆에 띄울 수 있습니다.
+              패널에서 처음 로그인할 때 Google 로그인 창이 따로 뜹니다.
+            </div>
+          </div>
+        </div>
+        <div class="modal-actions">
+          <button class="btn btn-secondary" type="button" id="ovisDone">
+            닫기
+          </button>
+        </div>
+      </div>
+    </div>
     <!-- Project operation note modal: track ongoing project context. -->
     <div class="modal" id="projectNoteModal">
       <div class="modal-box project-note-modal-box">
@@ -1698,6 +1759,7 @@
     <script src="meetings.js?v=20261218-1"></script>
     <script src="github-reports.js?v=20261112-2"></script>
     <script src="agent-inbox.js?v=20261218-1"></script>
+    <script src="ovis-connect.js?v=20261218-1"></script>
     <script src="project-notes.js?v=20260514-2"></script>
     <script src="report-format.js?v=20261111-1"></script>
     <script src="project-ops.js?v=20260612-2"></script>

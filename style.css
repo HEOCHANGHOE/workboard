@@ -3440,3 +3440,31 @@ body::before {
 .agent-head-actions { display: inline-flex; gap: 12px; }
 .text-link.muted { color: var(--ink-3); }
 .mt-participants { margin-top: 10px; font-size: 13px; color: var(--ink-2); }
+
+/* ─── Ovis 연결 modal (v2.9.0) ─── */
+.ovis-modal-box { max-width: 620px; }
+.ovis-notice { margin-bottom: 14px; padding: 10px 12px; border-radius: var(--radius-m); font-size: 13px; background: var(--card-2); color: var(--ink-2); border: 1px solid var(--line); }
+.ovis-notice[data-tone="warn"] { color: var(--orange); background: var(--orange-soft); border-color: transparent; }
+.ovis-notice[data-tone="error"] { color: var(--red); background: var(--red-soft); border-color: transparent; }
+.ovis-notice[data-tone="ok"] { color: var(--green); background: var(--green-soft); border-color: transparent; }
+.ovis-step { padding: 14px 0; border-top: 1px solid var(--line-soft); }
+.ovis-step:first-of-type { border-top: 0; padding-top: 0; }
+.ovis-step[hidden] { display: none; }
+.ovis-step-title { font-size: 14px; font-weight: 600; color: var(--ink); margin-bottom: 8px; }
+.ovis-sub-title { margin-top: 16px; font-size: 13px; color: var(--ink-2); }
+.ovis-code-row { display: flex; gap: 8px; align-items: center; }
+.ovis-code-row .input { flex: 1; min-width: 0; }
+.ovis-code {
+  flex: 1; min-width: 0; overflow-x: auto; white-space: nowrap;
+  font-family: 'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px;
+  padding: 9px 12px; border-radius: var(--radius-m); background: var(--card-2); border: 1px solid var(--line); color: var(--ink);
+}
+.ovis-key-input { font-family: 'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; }
+.ovis-new-key { margin-top: 12px; padding: 12px; border-radius: var(--radius-m); background: var(--accent-soft); }
+.ovis-new-key[hidden] { display: none; }
+.ovis-key-row { display: flex; align-items: center; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--line-soft); }
+.ovis-key-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.ovis-key-label { font-size: 14px; color: var(--ink); }
+.ovis-key-meta { font-size: 12px; color: var(--ink-3); }
+.ovis-empty { font-size: 13px; color: var(--ink-3); padding: 6px 0; }
+.helper-text code, .ovis-step code { font-family: 'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; padding: 1px 5px; border-radius: 5px; background: var(--card-3); }

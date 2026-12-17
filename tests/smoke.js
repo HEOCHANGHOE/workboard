@@ -14,12 +14,12 @@ const SCRIPTS = [
   'project-ops.js'
 ];
 
-function boot(seed = {}) {
+function boot(seed = {}, setup = null, url = 'https://heochanghoe.github.io/workboard/') {
   const html = fs
     .readFileSync(path.join(root, 'index.html'), 'utf8')
     .replace(/<script\b[^>]*src=[^>]*><\/script>/g, '');
   const dom = new JSDOM(html, {
-    url: 'https://heochanghoe.github.io/workboard/',
+    url,
     runScripts: 'outside-only',
     pretendToBeVisual: true
   });
@@ -32,6 +32,7 @@ function boot(seed = {}) {
   window.confirm = () => true;
   window.prompt = () => null;
   Object.entries(seed).forEach(([k, v]) => window.localStorage.setItem(k, JSON.stringify(v)));
+  if (setup) setup(window);
   const available = SCRIPTS.filter((f) => fs.existsSync(path.join(root, f)));
   const listed = (
     fs.readFileSync(path.join(root, 'index.html'), 'utf8').match(/<script src="([a-z-]+\.js)/g) || []
@@ -758,6 +759,131 @@ function fakeInbox(window, rows, options = {}) {
   return calls;
 }
 
+async function ovisConnectFlow() {
+  const nodeCrypto = require('crypto');
+  const { window, errors, $ } = boot({}, (w) => {
+    if (!w.crypto.subtle) Object.defineProperty(w.crypto, 'subtle', { value: nodeCrypto.webcrypto.subtle });
+    if (!w.TextEncoder) w.TextEncoder = require('util').TextEncoder;
+  });
+  // Signed out: the modal explains, and no key section is offered.
+  $('ovisConnectBtn').click();
+  check('ovis: modal opens from 관리', $('ovisModal').classList.contains('open'));
+  check(
+    'ovis: signed out shows a login notice',
+    $('ovisKeySection').hidden && /로그인/.test($('ovisNotice').textContent)
+  );
+  check('ovis: install command shown', /install\.sh \| sh/.test($('ovisInstallCommand').textContent));
+  $('ovisClose').click();
+
+  const keys = [];
+  const rpcCalls = [];
+  window.WorkBoardCloud = {
+    isReady: () => true,
+    getUserId: () => 'user-1',
+    getClient: () => ({
+      rpc: async (name, args) => {
+        rpcCalls.push({ name, args });
+        if (name === 'work_board_create_agent_token') {
+          keys.unshift({
+            token_hash: args.p_token_hash,
+            label: args.p_label,
+            created_at: new Date().toISOString(),
+            last_used_at: null,
+            revoked_at: null
+          });
+          return { data: null, error: null };
+        }
+        if (name === 'work_board_revoke_agent_token') {
+          keys.forEach((k) => {
+            if (k.token_hash === args.p_token_hash) k.revoked_at = new Date().toISOString();
+          });
+          return { data: true, error: null };
+        }
+        return { data: null, error: { message: 'unexpected' } };
+      },
+      from: () => {
+        const q = {};
+        q.select = () => q;
+        q.is = () => q;
+        q.order = async () => ({
+          data: keys.filter((k) => !k.revoked_at).map((k) => ({ ...k })),
+          error: null
+        });
+        return q;
+      }
+    })
+  };
+  $('ovisConnectBtn').click();
+  $('ovisKeyLabel').value = '맥북 Ovis';
+  $('ovisCreateKey').click();
+  await wait(60);
+  const shown = $('ovisNewKey').value;
+  const sent = rpcCalls.find((c) => c.name === 'work_board_create_agent_token');
+  check(
+    'ovis: a 43-character key is shown once',
+    /^[A-Za-z0-9_-]{43}$/.test(shown) && !$('ovisNewKeyBox').hidden
+  );
+  check(
+    'ovis: only the SHA-256 hash is sent',
+    sent &&
+      sent.args.p_token_hash === nodeCrypto.createHash('sha256').update(shown).digest('hex') &&
+      !JSON.stringify(rpcCalls).includes(shown)
+  );
+  check('ovis: key label sent', sent && sent.args.p_label === '맥북 Ovis');
+  check('ovis: key not kept in browser storage', !JSON.stringify(window.localStorage).includes(shown));
+  check('ovis: key listed', /맥북 Ovis/.test($('ovisKeyList').textContent));
+  $('ovisClose').click();
+  check('ovis: closing clears the shown key', $('ovisNewKey').value === '' && $('ovisNewKeyBox').hidden);
+
+  $('ovisConnectBtn').click();
+  await wait(20);
+  const revokeBtn = () => $('ovisKeyList').querySelector('[data-ovis-revoke]');
+  revokeBtn().click();
+  check(
+    'ovis: revoke asks once more first',
+    /정말 끊기/.test(revokeBtn().textContent) &&
+      !rpcCalls.some((c) => c.name === 'work_board_revoke_agent_token')
+  );
+  revokeBtn().click();
+  await wait(30);
+  check(
+    'ovis: revoke sends the hash and the list empties',
+    rpcCalls.some((c) => c.name === 'work_board_revoke_agent_token') &&
+      /아직 만든 연결 키가 없습니다/.test($('ovisKeyList').textContent)
+  );
+  check('ovis: no errors', errors.length === 0, errors.slice(0, 3).join(' | '));
+}
+
+// The login popup opened from the Ovis panel hands the session back and cleans the URL.
+async function popupReturnFlow() {
+  const posted = [];
+  const { window, errors } = boot(
+    {},
+    (w) => {
+      Object.defineProperty(w, 'opener', {
+        value: { postMessage: (m, o) => posted.push({ m, o }) },
+        configurable: true
+      });
+      w.close = () => {};
+    },
+    'http://localhost:4173/?wb_popup=1#access_token=AT123&refresh_token=RT456&token_type=bearer'
+  );
+  await wait(10);
+  check(
+    'popup: session passed to the panel',
+    posted.length === 1 &&
+      posted[0].m.type === 'wb-auth' &&
+      posted[0].m.access_token === 'AT123' &&
+      posted[0].m.refresh_token === 'RT456'
+  );
+  check('popup: message limited to the same origin', posted[0] && posted[0].o === 'http://localhost:4173');
+  check(
+    'popup: tokens removed from the address bar',
+    !window.location.href.includes('AT123') && !window.location.hash
+  );
+  check('popup: no errors', errors.length === 0, errors.slice(0, 3).join(' | '));
+}
+
 async function agentInboxFlow() {
   const seededTask = {
     id: 'task_seed_1',
@@ -949,6 +1075,8 @@ async function agentInboxFlow() {
   await meetingsFlow();
   await githubFlow();
   await agentInboxFlow();
+  await ovisConnectFlow();
+  await popupReturnFlow();
 
   let failed = 0;
   results.forEach((r) => {

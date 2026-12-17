@@ -410,7 +410,10 @@
     render();
   }
 
+  let started = false;
   function start() {
+    if (started) return;
+    started = true;
     $('agentInboxCard')?.addEventListener('click', onClick);
     window.clearInterval(timer);
     timer = window.setInterval(() => {

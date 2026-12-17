@@ -58,6 +58,42 @@
   let pendingUploadAfterInitialCheck = false;
   let isStoragePatched = false;
 
+  const POPUP_PARAM = 'wb_popup';
+
+  // Runs in the login popup when Google sends it back: pass the session to the panel and close.
+  function handlePopupReturn() {
+    const params = new URLSearchParams(window.location.search);
+    if (!params.has(POPUP_PARAM) || !window.opener) return false;
+    const hash = new URLSearchParams(window.location.hash.replace(/^#/, ''));
+    const message = {
+      type: 'wb-auth',
+      access_token: hash.get('access_token') || '',
+      refresh_token: hash.get('refresh_token') || '',
+      code: params.get('code') || '',
+      error: hash.get('error_description') || params.get('error_description') || ''
+    };
+    try {
+      window.opener.postMessage(message, window.location.origin);
+    } catch (error) {
+      /* the panel was closed */
+    }
+    // Do not leave tokens in the address bar or history.
+    window.history.replaceState(null, '', window.location.pathname);
+    window.addEventListener('DOMContentLoaded', () => {
+      const cover = document.createElement('div');
+      cover.setAttribute(
+        'style',
+        'position:fixed;inset:0;z-index:99999;background:#fff;color:#111;font:15px/1.6 sans-serif;padding:32px'
+      );
+      cover.textContent = '로그인했습니다. 이 창은 닫아도 됩니다.';
+      document.body.appendChild(cover);
+    });
+    window.setTimeout(() => window.close(), 400);
+    return true;
+  }
+
+  const isPopupReturn = handlePopupReturn();
+
   const originalSetItem = Storage.prototype.setItem;
   const originalRemoveItem = Storage.prototype.removeItem;
 
@@ -898,6 +934,58 @@
     });
   }
 
+  // Inside the Ovis panel (an iframe) Google refuses to show its sign-in page, so sign-in
+  // runs in a popup window that hands the session back with postMessage.
+  function isInFrame() {
+    try {
+      return window.self !== window.top;
+    } catch (error) {
+      return true;
+    }
+  }
+
+  let popupLoginPending = false;
+
+  async function signInWithPopup(redirectTo) {
+    const separator = redirectTo.includes('?') ? '&' : '?';
+    const { data, error } = await client.auth.signInWithOAuth({
+      provider: 'google',
+      options: { redirectTo: `${redirectTo}${separator}${POPUP_PARAM}=1`, skipBrowserRedirect: true }
+    });
+    if (error || !data?.url) {
+      console.error(error);
+      setState('로그인 실패', 'error');
+      return;
+    }
+    const popup = window.open(data.url, 'workboard_login', 'width=480,height=680');
+    if (!popup) {
+      setState('팝업 차단됨', 'error');
+      alert('로그인 창이 막혔습니다. 팝업을 허용하거나, 이 주소를 새 탭에서 열어 로그인하세요.');
+      return;
+    }
+    popupLoginPending = true;
+    setState('로그인 창에서 계속하세요', 'warn');
+  }
+
+  async function onAuthMessage(event) {
+    if (event.origin !== window.location.origin) return;
+    const message = event.data;
+    if (!message || message.type !== 'wb-auth' || !popupLoginPending || !client) return;
+    popupLoginPending = false;
+    if (message.access_token && message.refresh_token) {
+      const { error } = await client.auth.setSession({
+        access_token: String(message.access_token),
+        refresh_token: String(message.refresh_token)
+      });
+      if (error) setState('로그인 실패', 'error');
+    } else if (message.code) {
+      const { error } = await client.auth.exchangeCodeForSession(String(message.code));
+      if (error) setState('로그인 실패', 'error');
+    } else {
+      setState('로그인 취소됨', 'warn');
+    }
+  }
+
   async function signInWithGoogle() {
     if (!client) {
       setState('설정 필요', 'warn');
@@ -905,6 +993,10 @@
       return;
     }
     const redirectTo = CONFIG.redirectUrl || window.location.origin + window.location.pathname;
+    if (isInFrame()) {
+      await signInWithPopup(redirectTo);
+      return;
+    }
     const { error } = await client.auth.signInWithOAuth({
       provider: 'google',
       options: { redirectTo }
@@ -1252,7 +1344,10 @@
     isReady: () => Boolean(client && session && isApprovedProfile())
   };
 
+  window.addEventListener('message', onAuthMessage);
+
   window.addEventListener('DOMContentLoaded', () => {
+    if (isPopupReturn) return;
     bindUi();
     patchLocalStorage();
     initClient();
