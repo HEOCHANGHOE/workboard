@@ -3,8 +3,8 @@
   "private": true,
   "description": "Work Board - dev tooling only. The app itself is static files with no build step.",
   "scripts": {
-    "test": "node tests/schema.test.js && node tests/parser.test.js && node tests/edge-function.test.js && node tests/smoke.js",
-    "format": "prettier --write \"*.js\" \"tests/*.js\""
+    "test": "node tests/schema.test.js && node tests/wb-cli.test.mjs && node tests/parser.test.js && node tests/edge-function.test.js && node tests/smoke.js",
+    "format": "prettier --write \"*.js\" \"tests/*.{js,mjs}\" \"tools/ovis/*.mjs\""
   },
   "devDependencies": {
     "jsdom": "24.1.3",
