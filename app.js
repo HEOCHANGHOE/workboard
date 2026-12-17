@@ -31,7 +31,7 @@
   let weeklyOffset = 0;
   let monthlyOffset = 0;
   let dueAmpm = '오전';
-  let statusChartWindow = 'day';
+  let statusChartWindow = 'total'; // 'day' only counted tasks registered today and was usually empty
   let channelChartWindow = 'week';
   let trendChartWindow = '7d';
   const expandedWeeklyReports = new Set();

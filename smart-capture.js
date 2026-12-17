@@ -246,6 +246,56 @@
     return false;
   }
 
+  // People often skip the commas: "VAMS 보완자료 회신 메일 급함". Trailing words that only
+  // carry metadata are read and dropped from the name. A bare channel word is taken only
+  // right before an urgency word, so "고객사 결과 메일" keeps its name. 회의/미팅 stay in names.
+  function stripTrailingMeta(text, result) {
+    const words = String(text || '')
+      .split(/\s+/)
+      .filter(Boolean);
+    const channelWithSuffix = (candidate) => {
+      const bare = candidate.replace(CHANNEL_SUFFIX, '').trim();
+      if (!bare || bare === candidate.trim()) return null;
+      return CHANNEL_WORDS.find(([, regex]) => regex.test(bare)) || null;
+    };
+    let afterUrgencyWord = false;
+    while (words.length > 1) {
+      const last = words[words.length - 1];
+      if (URGENT.test(last) || IMPORTANT.test(last) || RELAXED.test(last)) {
+        if (URGENT.test(last)) result.urgency = 3;
+        else if (IMPORTANT.test(last)) result.impact = 3;
+        else result.urgency = 1;
+        words.pop();
+        afterUrgencyWord = true;
+        continue;
+      }
+      const lastTwo = words.length > 2 ? `${words[words.length - 2]} ${last}` : '';
+      const twoWordChannel = lastTwo ? channelWithSuffix(lastTwo) : null;
+      if (twoWordChannel) {
+        result.channel = twoWordChannel[0];
+        words.splice(-2);
+        afterUrgencyWord = false;
+        continue;
+      }
+      const suffixed = channelWithSuffix(last);
+      if (suffixed) {
+        result.channel = suffixed[0];
+        words.pop();
+        afterUrgencyWord = false;
+        continue;
+      }
+      const bare = CHANNEL_WORDS.find(([name, regex]) => name !== '회의' && regex.test(last));
+      if (bare && afterUrgencyWord && words.length > 2) {
+        result.channel = bare[0];
+        words.pop();
+        afterUrgencyWord = false;
+        continue;
+      }
+      break;
+    }
+    return words.join(' ');
+  }
+
   function findProject(text, projects, keywordMap) {
     const lower = text.toLowerCase();
     const byLength = [...projects].sort((a, b) => b.length - a.length);
@@ -307,6 +357,7 @@
       result.dueTime = toKoreanTime(clock.hour, clock.minute);
     }
 
+    text = stripTrailingMeta(text, result);
     text = text
       .replace(/^[\s,·:-]+|[\s,·:-]+$/g, '')
       .replace(/\s*,\s*,+/g, ',')

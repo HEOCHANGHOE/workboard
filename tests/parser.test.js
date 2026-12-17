@@ -73,7 +73,18 @@ const cases = [
   ['1월 5일 연간 계획 보고', { name: '연간 계획 보고', dueDate: '2027-01-05' }],
   ['이번주 채용 서류 검토', { name: '채용 서류 검토', dueDate: '2026-11-13' }],
   ['25일까지 세금계산서 발행 요청', { name: '세금계산서 발행 요청', dueDate: '2026-11-25' }],
-  ['회의록 3일치 정리', { name: '회의록 3일치 정리', dueDate: '' }]
+  ['회의록 3일치 정리', { name: '회의록 3일치 정리', dueDate: '' }],
+  // Written without commas, as people usually type.
+  [
+    '내일 오후 3시까지 VAMS 보완자료 회신 메일 급함',
+    { name: 'VAMS 보완자료 회신', channel: '메일', urgency: 3, dueTime: '오후 03:00' }
+  ],
+  ['견적서 회신 전화로 옴', { name: '견적서 회신', channel: '전화' }],
+  ['품질 매뉴얼 개정안 검토 중요', { name: '품질 매뉴얼 개정안 검토', impact: 3 }],
+  ['제안서 목차 잡기 여유', { name: '제안서 목차 잡기', urgency: 1 }],
+  // A channel word that is part of the work itself stays in the name.
+  ['고객사 결과 메일', { name: '고객사 결과 메일', channel: '웍스' }],
+  ['급함', { name: '급함' }]
 ];
 
 let failed = 0;
