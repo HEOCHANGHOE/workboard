@@ -1,7 +1,8 @@
 // Work Board agent CLI: shared logic (config, Supabase RPC calls, validation, priority).
 // No dependencies. Runs on Node 18+ and Bun.
-import { mkdirSync, readFileSync, writeFileSync, chmodSync, existsSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync, chmodSync, lstatSync, renameSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
+import { randomBytes } from 'node:crypto';
 
 export const DEFAULTS = {
   supabaseUrl: 'https://zsysapxopcxaqvxaqpxe.supabase.co',
@@ -34,15 +35,70 @@ export function configPath(home) {
   return join(home, '.workboard', 'agent.json');
 }
 
+// The connection key is sent only to a Supabase project over HTTPS: https://<project>.supabase.co
+export function checkSupabaseUrl(value) {
+  let url;
+  try {
+    url = new URL(String(value || ''));
+  } catch {
+    url = null;
+  }
+  const ok =
+    url &&
+    url.protocol === 'https:' &&
+    !url.username &&
+    !url.password &&
+    !url.port &&
+    /^[a-z0-9-]+\.supabase\.co$/.test(url.hostname) &&
+    (url.pathname === '/' || url.pathname === '') &&
+    !url.search &&
+    !url.hash;
+  if (!ok)
+    throw new CliError(
+      `Supabase 주소가 올바르지 않습니다: "${String(value || '')}" (https://<프로젝트>.supabase.co 형식만 받습니다)`,
+      3
+    );
+  return `https://${url.hostname}`;
+}
+
+const ownUid = () => (typeof process.getuid === 'function' ? process.getuid() : null);
+
+// The key folder and file must be this user's own: no symbolic links, no other owner.
+// Returns the lstat result, or null when the path does not exist.
+function checkOwnPath(path, kind) {
+  let st;
+  try {
+    st = lstatSync(path);
+  } catch (error) {
+    if (error.code === 'ENOENT') return null;
+    throw new CliError(`${path} 을 확인하지 못했습니다 (${error.code || error.message}).`, 3);
+  }
+  const wrongKind = kind === 'dir' ? !st.isDirectory() : !st.isFile();
+  if (st.isSymbolicLink() || wrongKind)
+    throw new CliError(
+      `${path} 이 ${kind === 'dir' ? '폴더' : '일반 파일'}가 아닙니다(심볼릭 링크 등). 확인 후 옮기고 다시 실행하세요.`,
+      3
+    );
+  const uid = ownUid();
+  if (uid !== null && st.uid !== uid)
+    throw new CliError(`${path} 의 소유자가 현재 사용자가 아닙니다. 확인 후 다시 실행하세요.`, 3);
+  return st;
+}
+
 export function loadConfig(home, { required = true } = {}) {
+  const dir = join(home, '.workboard');
   const file = configPath(home);
-  if (!existsSync(file)) {
+  checkOwnPath(dir, 'dir');
+  const st = checkOwnPath(file, 'file');
+  if (!st) {
     if (!required) return null;
     throw new CliError(
       '연결 키가 없습니다. Work Board > 관리 > Ovis 연결에서 키를 만든 뒤 `wb login`으로 등록하세요.',
       3
     );
   }
+  // Others must not be able to read the key; tighten it if someone loosened it.
+  if (ownUid() !== null && (st.mode & 0o077) !== 0) chmodSync(file, 0o600);
   let parsed;
   try {
     parsed = JSON.parse(readFileSync(file, 'utf8'));
@@ -51,18 +107,30 @@ export function loadConfig(home, { required = true } = {}) {
   }
   return {
     token: String(parsed.token || ''),
-    supabaseUrl: String(parsed.supabaseUrl || DEFAULTS.supabaseUrl).replace(/\/+$/, ''),
+    supabaseUrl: checkSupabaseUrl(parsed.supabaseUrl || DEFAULTS.supabaseUrl),
     anonKey: String(parsed.anonKey || DEFAULTS.anonKey),
     siteUrl: String(parsed.siteUrl || DEFAULTS.siteUrl)
   };
 }
 
+// Writes the key file in one step: a new 600 file next to it, then rename over the old one.
+// A symbolic link or another user's file in the way stops the save instead of being followed.
 export function saveConfig(home, cfg) {
   const dir = join(home, '.workboard');
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  if (!checkOwnPath(dir, 'dir')) mkdirSync(dir, { recursive: true, mode: 0o700 });
+  checkOwnPath(dir, 'dir');
+  if (ownUid() !== null) chmodSync(dir, 0o700);
   const file = configPath(home);
-  writeFileSync(file, `${JSON.stringify(cfg, null, 2)}\n`, { mode: 0o600 });
-  chmodSync(file, 0o600);
+  checkOwnPath(file, 'file');
+  const temp = join(dir, `.agent.json.${process.pid}.${randomBytes(6).toString('hex')}`);
+  try {
+    writeFileSync(temp, `${JSON.stringify(cfg, null, 2)}\n`, { mode: 0o600, flag: 'wx' });
+    chmodSync(temp, 0o600);
+    renameSync(temp, file);
+  } catch (error) {
+    rmSync(temp, { force: true });
+    throw new CliError(`연결 키를 저장하지 못했습니다 (${error.code || error.message}).`, 3);
+  }
   return file;
 }
 

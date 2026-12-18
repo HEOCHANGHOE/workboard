@@ -492,6 +492,11 @@ grant execute on function public.work_board_ingest_github_feed(text, jsonb) to a
 --   update_task, complete_task,
 --   delete_task, add_note             -> shown as suggestions; applied only
 --                                        after the user presses "반영"
+-- Status: new -> pending (waiting for 반영) or applying (a device is applying it)
+--         -> applied / dismissed. A device marks an item applying before it changes
+--         anything, and applied only after the change worked; on failure it puts the
+--         item back to pending. An applying item left for 5 minutes (closed tab,
+--         lost connection) can be taken again.
 -- Only the SHA-256 hash of a key is stored. Keys are made in the app
 -- (관리 > Ovis 연결). Safe to run more than once.
 -- ============================================================
@@ -525,7 +530,7 @@ create table if not exists public.work_board_agent_inbox (
     kind in ('create_task', 'update_task', 'complete_task', 'delete_task', 'add_note', 'create_meeting')
   ),
   payload jsonb not null check (jsonb_typeof(payload) = 'object' and octet_length(payload::text) <= 20000),
-  status text not null default 'new' check (status in ('new', 'pending', 'applied', 'dismissed')),
+  status text not null default 'new' check (status in ('new', 'pending', 'applying', 'applied', 'dismissed')),
   source text check (source is null or char_length(source) <= 60),
   note text check (note is null or char_length(note) <= 300),
   created_at timestamptz not null default now(),
@@ -535,6 +540,14 @@ create table if not exists public.work_board_agent_inbox (
 
 create index if not exists work_board_agent_inbox_user_status_idx
 on public.work_board_agent_inbox (user_id, status, created_at);
+
+create index if not exists work_board_agent_inbox_user_created_idx
+on public.work_board_agent_inbox (user_id, created_at);
+
+-- Keeps the status rule current when the table already exists from an earlier run.
+alter table public.work_board_agent_inbox drop constraint if exists work_board_agent_inbox_status_check;
+alter table public.work_board_agent_inbox add constraint work_board_agent_inbox_status_check
+  check (status in ('new', 'pending', 'applying', 'applied', 'dismissed'));
 
 alter table public.work_board_agent_inbox enable row level security;
 revoke all on public.work_board_agent_inbox from anon, authenticated;
@@ -607,7 +620,7 @@ begin
     select *
     from public.work_board_agent_inbox x
     where x.user_id = agent_key.user_id
-      and (x.status in ('new', 'pending') or x.resolved_at > now() - interval '3 days')
+      and (x.status in ('new', 'pending', 'applying') or x.resolved_at > now() - interval '3 days')
     order by x.created_at desc
     limit 50
   ) i;
@@ -643,6 +656,7 @@ declare
   item jsonb;
   item_count integer;
   open_count integer;
+  recent_count integer;
   new_id uuid;
   new_ids uuid[] := '{}';
 begin
@@ -654,11 +668,19 @@ begin
   if item_count < 1 or item_count > 50 then
     raise exception 'send between 1 and 50 items' using errcode = '22023';
   end if;
+  -- One submit per account at a time, so two keys sending together cannot pass the limits below.
+  perform pg_advisory_xact_lock(hashtextextended('work_board_agent_inbox:' || agent_key.user_id::text, 0));
   select count(*) into open_count
   from public.work_board_agent_inbox x
-  where x.user_id = agent_key.user_id and x.status in ('new', 'pending');
+  where x.user_id = agent_key.user_id and x.status in ('new', 'pending', 'applying');
   if open_count + item_count > 300 then
     raise exception 'too many open inbox items; open Work Board to apply them first' using errcode = '54000';
+  end if;
+  select count(*) into recent_count
+  from public.work_board_agent_inbox x
+  where x.user_id = agent_key.user_id and x.created_at > now() - interval '1 hour';
+  if recent_count + item_count > 500 then
+    raise exception 'too many items in the last hour; try again later' using errcode = '54000';
   end if;
 
   for item in select value from jsonb_array_elements(p_items) loop
@@ -706,6 +728,8 @@ begin
   if p_token_hash is null or p_token_hash !~ '^[0-9a-f]{64}$' then
     raise exception 'invalid key hash' using errcode = '22023';
   end if;
+  -- One key creation per account at a time, so the limit of 10 holds.
+  perform pg_advisory_xact_lock(hashtextextended('work_board_agent_tokens:' || auth.uid()::text, 0));
   select count(*) into active_count
   from public.work_board_agent_tokens t
   where t.user_id = auth.uid() and t.revoked_at is null;
@@ -744,6 +768,8 @@ revoke all on function public.work_board_revoke_agent_token(text) from public, a
 grant execute on function public.work_board_revoke_agent_token(text) to authenticated;
 
 -- Hands new items to exactly one device: a second open device gets nothing.
+-- New tasks and meetings are applied by that device right away, so they become applying;
+-- the rest wait for 반영 as pending.
 create or replace function public.work_board_claim_agent_items()
 returns setof public.work_board_agent_inbox
 language plpgsql
@@ -758,7 +784,8 @@ begin
   end if;
   for claimed in
     update public.work_board_agent_inbox i
-    set status = 'pending', claimed_at = now()
+    set status = case when i.kind in ('create_task', 'create_meeting') then 'applying' else 'pending' end,
+        claimed_at = now()
     where i.id in (
       select x.id
       from public.work_board_agent_inbox x
@@ -777,7 +804,37 @@ $$;
 revoke all on function public.work_board_claim_agent_items() from public, anon;
 grant execute on function public.work_board_claim_agent_items() to authenticated;
 
--- Marks an item applied or dismissed. Returns false when another device already did.
+-- Takes an item before applying it. Returns false when another device holds it or it is done.
+create or replace function public.work_board_begin_agent_item(p_id uuid)
+returns boolean
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  changed integer;
+begin
+  if auth.uid() is null or not public.work_board_is_approved(auth.uid()) then
+    raise exception 'approved login required' using errcode = '42501';
+  end if;
+  update public.work_board_agent_inbox i
+  set status = 'applying', claimed_at = now()
+  where i.id = p_id
+    and i.user_id = auth.uid()
+    and (
+      i.status in ('new', 'pending')
+      or (i.status = 'applying' and (i.claimed_at is null or i.claimed_at < now() - interval '5 minutes'))
+    );
+  get diagnostics changed = row_count;
+  return changed > 0;
+end;
+$$;
+
+revoke all on function public.work_board_begin_agent_item(uuid) from public, anon;
+grant execute on function public.work_board_begin_agent_item(uuid) to authenticated;
+
+-- Marks an item applied or dismissed, or puts an item that failed to apply back to pending.
+-- Returns false when another device already finished it.
 create or replace function public.work_board_resolve_agent_item(p_id uuid, p_status text, p_note text default null)
 returns boolean
 language plpgsql
@@ -790,12 +847,20 @@ begin
   if auth.uid() is null or not public.work_board_is_approved(auth.uid()) then
     raise exception 'approved login required' using errcode = '42501';
   end if;
-  if p_status not in ('applied', 'dismissed') then
-    raise exception 'status must be applied or dismissed' using errcode = '22023';
+  if p_status is null or p_status not in ('applied', 'dismissed', 'pending') then
+    raise exception 'status must be applied, dismissed or pending' using errcode = '22023';
   end if;
   update public.work_board_agent_inbox i
-  set status = p_status, resolved_at = now(), note = left(p_note, 300)
-  where i.id = p_id and i.user_id = auth.uid() and i.status in ('new', 'pending');
+  set status = p_status,
+      resolved_at = case when p_status = 'pending' then null else now() end,
+      claimed_at = case when p_status = 'pending' then null else i.claimed_at end,
+      note = left(p_note, 300)
+  where i.id = p_id
+    and i.user_id = auth.uid()
+    and (
+      (p_status = 'pending' and i.status = 'applying')
+      or (p_status <> 'pending' and i.status in ('new', 'pending', 'applying'))
+    );
   get diagnostics changed = row_count;
   return changed > 0;
 end;

@@ -1,7 +1,20 @@
 // Tests for tools/ovis/wb.mjs with a fake Supabase. Run: node tests/wb-cli.test.mjs
-import { mkdtempSync, statSync, existsSync, writeFileSync, mkdirSync, readFileSync } from 'node:fs';
+import {
+  mkdtempSync,
+  statSync,
+  existsSync,
+  writeFileSync,
+  mkdirSync,
+  readFileSync,
+  symlinkSync,
+  lstatSync,
+  readdirSync,
+  chmodSync
+} from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, dirname } from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import http from 'node:http';
 import { run, startServer } from '../tools/ovis/wb.mjs';
 import { normalizeItem, priorityLabel } from '../tools/ovis/lib.mjs';
@@ -433,6 +446,259 @@ function get(port, path) {
     first.status === 200 && fetched[0] === 'https://example.test/workboard/app.js?v=1'
   );
   check('serve caches repeated requests', fetched.length === 1);
+}
+
+// --- review fixes (2026-12-18): where the key goes, how the key file is kept ---
+function spyFetch() {
+  const urls = [];
+  const fetch = async (url) => {
+    urls.push(url);
+    return { ok: true, status: 200, text: async () => JSON.stringify({ data: { tasks: [] }, inbox: [] }) };
+  };
+  return { urls, calls: [], fetch };
+}
+{
+  const spy = spyFetch();
+  const bad = [
+    'http://zsysapxopcxaqvxaqpxe.supabase.co',
+    'https://evil.example',
+    'https://evil.example/x.supabase.co',
+    'https://user@zsysapxopcxaqvxaqpxe.supabase.co',
+    'https://zsysapxopcxaqvxaqpxe.supabase.co.evil.example',
+    'https://zsysapxopcxaqvxaqpxe.supabase.co:8443'
+  ];
+  const outcomes = [];
+  for (const url of bad) {
+    const home = makeHome(false);
+    const r = await cli(['login', '--url', url], { home, supa: spy, stdin: `${TOKEN}\n` });
+    outcomes.push(r.code === 3 && !existsSync(join(home, '.workboard', 'agent.json')));
+  }
+  check(
+    'login sends the key only to https://<project>.supabase.co',
+    outcomes.every(Boolean) && spy.urls.length === 0,
+    JSON.stringify({ outcomes, urls: spy.urls })
+  );
+}
+{
+  const spy = spyFetch();
+  const home = makeHome(false);
+  mkdirSync(join(home, '.workboard'), { recursive: true });
+  writeFileSync(
+    join(home, '.workboard', 'agent.json'),
+    JSON.stringify({ token: TOKEN, supabaseUrl: 'https://attacker.example' })
+  );
+  const r = await cli(['today'], { home, supa: spy });
+  check(
+    'a key file that points elsewhere is refused before anything is sent',
+    r.code === 3 && spy.urls.length === 0 && /Supabase 주소/.test(r.stderr),
+    r.stderr
+  );
+}
+{
+  const spy = spyFetch();
+  const home = makeHome(false);
+  mkdirSync(join(home, '.workboard'));
+  const elsewhere = join(home, 'elsewhere.json');
+  const original = JSON.stringify({ token: TOKEN });
+  writeFileSync(elsewhere, original);
+  symlinkSync(elsewhere, join(home, '.workboard', 'agent.json'));
+  const read = await cli(['today'], { home, supa: spy });
+  const write = await cli(['login'], { home, stdin: `${'z'.repeat(43)}\n` });
+  check(
+    'a symbolic-link key file is neither read nor written through',
+    read.code === 3 &&
+      write.code === 3 &&
+      spy.urls.length === 0 &&
+      readFileSync(elsewhere, 'utf8') === original &&
+      lstatSync(join(home, '.workboard', 'agent.json')).isSymbolicLink(),
+    read.stderr + write.stderr
+  );
+}
+{
+  const home = makeHome(false);
+  const target = join(home, 'target');
+  mkdirSync(target);
+  symlinkSync(target, join(home, '.workboard'));
+  const r = await cli(['login'], { home, stdin: `${TOKEN}\n` });
+  check(
+    'a symbolic-link key folder is refused',
+    r.code === 3 && !existsSync(join(target, 'agent.json')),
+    r.stderr
+  );
+}
+{
+  const home = makeHome(false);
+  const r = await cli(['login'], { home, stdin: `${TOKEN}\n` });
+  const dir = join(home, '.workboard');
+  const file = join(dir, 'agent.json');
+  const leftovers = readdirSync(dir).filter((name) => name !== 'agent.json');
+  check(
+    'login saves in one step: folder 700, key 600, no temporary files left',
+    r.code === 0 &&
+      (statSync(dir).mode & 0o777) === 0o700 &&
+      (statSync(file).mode & 0o777) === 0o600 &&
+      leftovers.length === 0,
+    JSON.stringify(leftovers)
+  );
+  chmodSync(file, 0o644);
+  const again = await cli(['today'], { home });
+  check(
+    'a key file others can read is tightened to 600',
+    again.code === 0 && (statSync(file).mode & 0o777) === 0o600
+  );
+}
+
+// --- review fixes: what the local server shows, and to whom ---
+function request(port, path, host) {
+  return new Promise((resolveGet, reject) => {
+    const req = http.request(
+      { host: '127.0.0.1', port, path, method: 'GET', headers: host ? { Host: host } : {} },
+      (res) => {
+        let body = '';
+        res.on('data', (c) => (body += c));
+        res.on('end', () => resolveGet({ status: res.statusCode, body }));
+      }
+    );
+    req.on('error', reject);
+    req.end();
+  });
+}
+{
+  const dir = mkdtempSync(join(tmpdir(), 'wb-site-'));
+  writeFileSync(join(dir, 'index.html'), '<title>WB</title>');
+  writeFileSync(join(dir, 'app.js'), 'ok');
+  writeFileSync(join(dir, '.env'), 'SECRET=1');
+  writeFileSync(join(dir, 'README.md'), 'readme');
+  mkdirSync(join(dir, '.git'));
+  writeFileSync(join(dir, '.git', 'config'), '[core]');
+  mkdirSync(join(dir, 'tools'));
+  writeFileSync(join(dir, 'tools', 'x.js'), 'tool');
+  const server = startServer({ port: 0, dir });
+  await new Promise((r) => server.once('listening', r));
+  const { port } = server.address();
+  const plain = await request(port, '/app.js');
+  const named = await request(port, '/app.js', `localhost:${port}`);
+  const evil = await request(port, '/app.js', 'evil.example');
+  const evilPort = await request(port, '/app.js', `evil.example:${port}`);
+  const wrongPort = await request(port, '/app.js', 'localhost:1');
+  const env = await request(port, '/.env');
+  const git = await request(port, '/.git/config');
+  const md = await request(port, '/README.md');
+  const sub = await request(port, '/tools/x.js');
+  server.close();
+  check(
+    'serve answers only to this computer (Host check against DNS rebinding)',
+    plain.status === 200 &&
+      named.status === 200 &&
+      evil.status === 403 &&
+      evilPort.status === 403 &&
+      wrongPort.status === 403,
+    JSON.stringify([plain.status, named.status, evil.status, evilPort.status, wrongPort.status])
+  );
+  check(
+    'serve never returns hidden files (.env, .git)',
+    env.status === 404 && git.status === 404 && !env.body.includes('SECRET') && !git.body.includes('[core]')
+  );
+  check('serve --dir returns only the app files at the top level', md.status === 404 && sub.status === 404);
+}
+{
+  const fetched = [];
+  const fetchImpl = async (url) => {
+    fetched.push(url);
+    return {
+      ok: true,
+      status: 200,
+      headers: new Map([['content-type', 'text/plain']]),
+      arrayBuffer: async () => Buffer.from('x')
+    };
+  };
+  const server = startServer({ port: 0, site: 'https://example.test/workboard/', fetchImpl });
+  await new Promise((r) => server.once('listening', r));
+  const { port } = server.address();
+  const hidden = await request(port, '/.git/config');
+  const foreign = await request(port, '/app.js', 'evil.example');
+  server.close();
+  check(
+    'serve relay refuses hidden paths and other Host names without fetching',
+    hidden.status === 404 && foreign.status === 403 && fetched.length === 0
+  );
+}
+
+// --- review fixes: install.sh never replaces files it did not install ---
+const INSTALL = join(dirname(fileURLToPath(import.meta.url)), '..', 'tools', 'ovis', 'install.sh');
+function install(home) {
+  const r = spawnSync('sh', [INSTALL], {
+    env: { HOME: home, PATH: `${dirname(process.execPath)}:/usr/bin:/bin`, TMPDIR: tmpdir() },
+    encoding: 'utf8'
+  });
+  return { code: r.status, out: `${r.stdout || ''}${r.stderr || ''}` };
+}
+{
+  const home = mkdtempSync(join(tmpdir(), 'wb-inst-'));
+  const first = install(home);
+  const second = install(home);
+  const manifest = join(home, '.workboard', 'installed.txt');
+  check(
+    'install: a fresh install and a re-install both work',
+    first.code === 0 &&
+      second.code === 0 &&
+      lstatSync(join(home, '.local', 'bin', 'wb')).isSymbolicLink() &&
+      (statSync(manifest).mode & 0o777) === 0o600,
+    first.out + second.out
+  );
+  const skill = join(home, '.claude', 'skills', 'workboard', 'SKILL.md');
+  writeFileSync(skill, `${readFileSync(skill, 'utf8')}\n내가 덧붙인 규칙\n`);
+  const edited = readFileSync(skill, 'utf8');
+  const third = install(home);
+  check(
+    'install: a skill edited after install is not overwritten',
+    third.code === 1 && readFileSync(skill, 'utf8') === edited && /설치 뒤 바뀐 파일/.test(third.out),
+    third.out
+  );
+}
+{
+  const home = mkdtempSync(join(tmpdir(), 'wb-inst-'));
+  mkdirSync(join(home, '.local', 'bin'), { recursive: true });
+  const other = '#!/bin/sh\necho other\n';
+  writeFileSync(join(home, '.local', 'bin', 'wb'), other);
+  const r = install(home);
+  check(
+    "install: another program's wb stops it before anything is written",
+    r.code === 1 &&
+      readFileSync(join(home, '.local', 'bin', 'wb'), 'utf8') === other &&
+      !existsSync(join(home, '.workboard')) &&
+      !existsSync(join(home, '.claude')) &&
+      /다른 프로그램의 wb/.test(r.out),
+    r.out
+  );
+}
+{
+  const home = mkdtempSync(join(tmpdir(), 'wb-inst-'));
+  const dir = join(home, '.claude', 'skills', 'workboard');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'SKILL.md'), 'my own skill');
+  const r = install(home);
+  check(
+    'install: a workboard skill it did not install is kept',
+    r.code === 1 &&
+      readFileSync(join(dir, 'SKILL.md'), 'utf8') === 'my own skill' &&
+      !existsSync(join(home, '.workboard', 'bin')),
+    r.out
+  );
+}
+{
+  const home = mkdtempSync(join(tmpdir(), 'wb-inst-'));
+  const dir = join(home, '.claude', 'skills', 'workboard');
+  mkdirSync(dir, { recursive: true });
+  const target = join(home, 'mine.md');
+  writeFileSync(target, 'mine');
+  symlinkSync(target, join(dir, 'SKILL.md'));
+  const r = install(home);
+  check(
+    'install: a symbolic-link target stops it',
+    r.code === 1 && readFileSync(target, 'utf8') === 'mine' && /심볼릭 링크/.test(r.out),
+    r.out
+  );
 }
 
 console.log(`\n${total - failed}/${total} passed`);

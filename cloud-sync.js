@@ -973,11 +973,22 @@
     }
   }
 
+  // Tells other modules (agent-inbox.js) that the signed-in account changed, so they can drop
+  // anything they hold for the previous account.
+  let announcedUserId = null;
+  function announceAccount() {
+    const userId = session?.user?.id || null;
+    if (userId === announcedUserId) return;
+    announcedUserId = userId;
+    window.dispatchEvent(new CustomEvent('workboard:auth-changed', { detail: { userId } }));
+  }
+
   async function signOut() {
     if (!client) return;
     await client.auth.signOut();
     session = null;
     accessProfile = null;
+    announceAccount();
     setCloudControls(false);
     renderAccessGate(null);
     setState('로컬 모드', 'warn');
@@ -1266,6 +1277,7 @@
     });
     client.auth.onAuthStateChange((_event, nextSession) => {
       session = nextSession;
+      announceAccount();
       const user = getSignedInUser();
       setCloudControls(Boolean(user), accessProfile);
       if (user) {

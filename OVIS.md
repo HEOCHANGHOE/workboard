@@ -47,6 +47,8 @@ curl -fsSL https://raw.githubusercontent.com/HEOCHANGHOE/workboard/ovis-redesign
 | Claude Code 스킬 | `~/.claude/skills/workboard/SKILL.md` |
 | Codex 스킬 (Codex가 있을 때) | `~/.codex/skills/workboard/SKILL.md` |
 
+설치 스크립트는 자기가 설치하지 않은 파일을 덮어쓰지 않습니다. 같은 이름의 다른 `wb`, 직접 만들거나 고친 `workboard` 스킬, 심볼릭 링크가 있으면 아무것도 바꾸지 않고 멈추고 그 경로를 알려 줍니다. 설치한 파일 목록은 `~/.workboard/installed.txt`에 남고, 다시 실행하면 이 목록에 있고 바뀌지 않은 파일만 새 버전으로 바꿉니다.
+
 `~/.local/bin`이 PATH에 없다고 나오면 `~/.zshrc`에 `export PATH="$HOME/.local/bin:$PATH"`를 넣고 새 터미널을 엽니다.
 
 ## 3. 연결 키 등록
@@ -66,6 +68,7 @@ wb serve
 ```
 
 - `http://localhost:4173`에 Work Board가 열립니다. 운영 사이트를 그대로 중계하므로 따로 받아 둘 파일이 없습니다. 로컬 저장소 폴더를 띄우려면 `wb serve --dir ~/workboard`를 씁니다.
+- 이 컴퓨터 이름(`localhost`, `127.0.0.1`)으로 들어온 요청에만 답합니다. 점으로 시작하는 경로(`.git`, `.env` 등)는 내보내지 않고, `--dir`에서는 폴더 맨 위의 앱 파일(html·js·css·json·svg·png·ico·webmanifest)만 내보냅니다.
 - Ovis의 Settings → File viewer → Web links를 **panel**로 두면, 채팅에 나온 링크가 에이전트 옆 패널에 열립니다. Ovis는 이 PC의 localhost 페이지만 패널에 엽니다.
 - 패널에서 처음 Google 로그인을 누르면 로그인 창이 따로 뜹니다. 로그인하면 창이 닫히고 패널에 반영됩니다.
 - 패널은 일반 브라우저와 저장 공간이 따로라서, 처음 한 번은 로그인해야 데이터가 보입니다.

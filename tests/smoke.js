@@ -718,24 +718,40 @@ function fakeInbox(window, rows, options = {}) {
     isReady: () => true,
     getUserId: () => 'user-1',
     getClient: () => ({
+      // Same rules as supabase-schema.sql: claim, begin and resolve.
+      // options.fail(name, args) -> true makes that call fail like a lost connection.
       rpc: async (name, args) => {
         calls.push({ name, args });
         if (options.missing)
           return { data: null, error: { code: 'PGRST202', message: 'Could not find the function' } };
+        if (options.fail && options.fail(name, args))
+          return { data: null, error: { code: '08006', message: 'network error' } };
         if (name === 'work_board_claim_agent_items') {
           const claimed = rows.filter((r) => r.status === 'new');
           claimed.forEach((r) => {
-            r.status = 'pending';
+            r.status = ['create_task', 'create_meeting'].includes(r.kind) ? 'applying' : 'pending';
             r.claimed_at = new Date().toISOString();
           });
           return { data: claimed.map((r) => ({ ...r })), error: null };
         }
+        if (name === 'work_board_begin_agent_item') {
+          const row = rows.find((r) => r.id === args.p_id);
+          const stale =
+            row && row.status === 'applying' && Date.now() - new Date(row.claimed_at || 0) > 5 * 60 * 1000;
+          if (!row || !(['new', 'pending'].includes(row.status) || stale))
+            return { data: false, error: null };
+          row.status = 'applying';
+          row.claimed_at = new Date().toISOString();
+          return { data: true, error: null };
+        }
         if (name === 'work_board_resolve_agent_item') {
           const row = rows.find((r) => r.id === args.p_id);
-          if (!row || !['new', 'pending'].includes(row.status) || options.alreadyResolved)
+          const from = args.p_status === 'pending' ? ['applying'] : ['new', 'pending', 'applying'];
+          if (!row || !from.includes(row.status) || options.alreadyResolved)
             return { data: false, error: null };
           row.status = args.p_status;
           row.note = args.p_note;
+          if (args.p_status === 'pending') row.claimed_at = null;
           return { data: true, error: null };
         }
         return { data: null, error: { message: 'unexpected rpc ' + name } };
@@ -744,12 +760,16 @@ function fakeInbox(window, rows, options = {}) {
         const q = { filters: {} };
         q.select = () => q;
         q.eq = (col, value) => {
-          q.filters[col] = value;
+          q.filters[col] = [value];
+          return q;
+        };
+        q.in = (col, values) => {
+          q.filters[col] = values;
           return q;
         };
         q.order = () => q;
         q.limit = async () => ({
-          data: rows.filter((r) => r.status === q.filters.status).map((r) => ({ ...r })),
+          data: rows.filter((r) => (q.filters.status || []).includes(r.status)).map((r) => ({ ...r })),
           error: null
         });
         return q;
@@ -1160,6 +1180,241 @@ async function agentInboxFlow() {
   void calls;
 }
 
+// Review fixes (2026-12-18): no double apply, failures stay visible, one account at a time.
+async function agentInboxSafetyFlow() {
+  const old = (minutes) => new Date(Date.now() - minutes * 60 * 1000).toISOString();
+  const row = (id, kind, payload, extra = {}) => ({
+    id,
+    kind,
+    payload,
+    status: 'new',
+    source: 'Ovis',
+    created_at: new Date().toISOString(),
+    claimed_at: null,
+    ...extra
+  });
+  const quiet = (w) => {
+    w.console.warn = () => {};
+  };
+
+  // 1. The applied record is lost after the task was made: the task is not made twice.
+  {
+    const { window, errors, $ } = boot();
+    quiet(window);
+    const rows = [row('c1', 'create_task', { name: '중복 시험 업무' })];
+    let lose = true;
+    fakeInbox(window, rows, { fail: (name) => lose && name === 'work_board_resolve_agent_item' });
+    await window.WorkBoardAgentInbox.poll();
+    const ledger = () => JSON.parse(window.localStorage.getItem('wb_agent_ledger_v1') || '{}');
+    const count = () => tasksOf(window).filter((t) => t.name === '중복 시험 업무').length;
+    check(
+      'agent fix: task made once even when the applied record is lost',
+      count() === 1 && rows[0].status === 'applying' && ledger()['user-1']?.c1?.status === 'applied',
+      JSON.stringify({ count: count(), status: rows[0].status, ledger: ledger() })
+    );
+    rows[0].claimed_at = old(10); // the lease runs out while the record is still missing
+    await window.WorkBoardAgentInbox.poll();
+    check(
+      'agent fix: an item made here is not offered again after the lease',
+      count() === 1 && !window.WorkBoardAgentInbox.pending().some((p) => p.id === 'c1')
+    );
+    check(
+      'agent fix: task carries the inbox item id',
+      tasksOf(window).find((t) => t.name === '중복 시험 업무')?.agentItemId === 'c1'
+    );
+    lose = false;
+    await window.WorkBoardAgentInbox.poll();
+    check(
+      'agent fix: the lost record is sent again later',
+      rows[0].status === 'applied' && !ledger()['user-1'] && count() === 1
+    );
+    check('agent fix: lost record flow has no errors', errors.length === 0, errors.slice(0, 3).join(' | '));
+  }
+
+  // 2. Made on another device (synced) but its record never arrived: not added again here.
+  {
+    const seededTask = { id: 'task_other', name: '다른 기기 업무', agentItemId: 'x1', createdAt: old(30) };
+    const seededMeeting = {
+      id: 'meet_other',
+      title: '다른 기기 회의',
+      date: '2026-12-17',
+      organized: true,
+      agentItemId: 'xm1'
+    };
+    const { window, errors } = boot({
+      work_dashboard_tasks_v1: [seededTask],
+      work_meetings_v1: [seededMeeting]
+    });
+    quiet(window);
+    const rows = [
+      row('x1', 'create_task', { name: '다른 기기 업무' }, { status: 'applying', claimed_at: old(10) }),
+      row('xm1', 'create_meeting', { title: '다른 기기 회의' }, { status: 'applying', claimed_at: old(10) })
+    ];
+    fakeInbox(window, rows);
+    await window.WorkBoardAgentInbox.poll();
+    await wait(20);
+    const meetings = JSON.parse(window.localStorage.getItem('work_meetings_v1') || '[]');
+    check(
+      'agent fix: item already made on another device is not added again',
+      tasksOf(window).filter((t) => t.name === '다른 기기 업무').length === 1 &&
+        meetings.filter((m) => m.title === '다른 기기 회의').length === 1 &&
+        window.WorkBoardAgentInbox.pending().length === 0 &&
+        rows.every((r) => r.status === 'applied'),
+      JSON.stringify(rows.map((r) => r.status))
+    );
+    // A payload that names another item's id must not be able to block or hijack it.
+    rows.push(row('m9', 'create_meeting', { title: '사칭 회의', agentItemId: 'xm1' }));
+    await window.WorkBoardAgentInbox.poll();
+    await wait(20);
+    const after = JSON.parse(window.localStorage.getItem('work_meetings_v1') || '[]');
+    check(
+      'agent fix: payload agentItemId is overridden by the real item id',
+      after.length === meetings.length + 1 &&
+        after.some((m) => m.title === '사칭 회의' && m.agentItemId === 'm9') &&
+        rows.find((r) => r.id === 'm9').status === 'applied'
+    );
+    check('agent fix: other device flow has no errors', errors.length === 0, errors.slice(0, 3).join(' | '));
+  }
+
+  // 3. Taken before the change, applied after it, back to pending when the change fails.
+  {
+    const { window, errors, $ } = boot();
+    quiet(window);
+    const rows = [row('n1', 'add_note', { project: 'VAMS', progress: '실패 후 재시도' })];
+    fakeInbox(window, rows);
+    await window.WorkBoardAgentInbox.poll();
+    const original = window.WorkBoardApp.appendProjectNote;
+    let seen = '';
+    window.WorkBoardApp.appendProjectNote = () => {
+      seen = rows[0].status;
+      throw new Error('저장 공간 부족');
+    };
+    $('agentInboxBody').querySelector('[data-agent-action="accept"][data-id="n1"]').click();
+    await wait(30);
+    check('agent fix: item is taken (applying) before local data changes', seen === 'applying', seen);
+    check(
+      'agent fix: failed change goes back to pending and stays listed',
+      rows[0].status === 'pending' &&
+        /적용 실패/.test(rows[0].note || '') &&
+        window.WorkBoardAgentInbox.pending().some((p) => p.id === 'n1') &&
+        /적용하지 못했습니다: 저장 공간 부족/.test($('agentInboxStatus').textContent)
+    );
+    window.WorkBoardApp.appendProjectNote = original;
+    $('agentInboxBody').querySelector('[data-agent-action="accept"][data-id="n1"]').click();
+    await wait(30);
+    const notes = JSON.parse(window.localStorage.getItem('work_project_notes_v1') || '{}');
+    check(
+      'agent fix: it can be applied again and is recorded only after it worked',
+      rows[0].status === 'applied' && /실패 후 재시도/.test(notes.VAMS?.progress || '')
+    );
+    check('agent fix: failure flow has no errors', errors.length === 0, errors.slice(0, 3).join(' | '));
+  }
+
+  // 4. Lost connection is not shown as done; 모두 반영 counts each outcome.
+  {
+    const { window, errors, $ } = boot();
+    quiet(window);
+    const rows = [
+      row('d1', 'add_note', { project: 'A', memo: '하나' }),
+      row('d2', 'add_note', { project: 'B', memo: '둘' }),
+      row('d3', 'add_note', { project: 'C', memo: '셋' })
+    ];
+    let failing = (name, args) => name === 'work_board_resolve_agent_item' && args.p_id === 'd1';
+    fakeInbox(window, rows, { fail: (name, args) => failing(name, args) });
+    await window.WorkBoardAgentInbox.poll();
+    $('agentInboxBody').querySelector('[data-agent-action="dismiss"][data-id="d1"]').click();
+    await wait(30);
+    check(
+      'agent fix: failed dismiss keeps the suggestion and says so',
+      rows[0].status === 'pending' &&
+        window.WorkBoardAgentInbox.pending().some((p) => p.id === 'd1') &&
+        /통신하지 못해/.test($('agentInboxStatus').textContent)
+    );
+    failing = (name, args) => name === 'work_board_begin_agent_item' && args.p_id === 'd2';
+    rows[2].status = 'applied'; // another device finished d3
+    $('agentInboxBody').querySelector('[data-agent-action="accept-all"]').click();
+    await wait(60);
+    check(
+      'agent fix: 모두 반영 reports done, elsewhere and failed separately',
+      /처리 1건, 다른 기기에서 처리됨 1건, 실패 1건\(목록에 남김\)/.test($('agentInboxStatus').textContent),
+      $('agentInboxStatus').textContent
+    );
+    check(
+      'agent fix: only the failed suggestion stays listed',
+      window.WorkBoardAgentInbox.pending()
+        .map((p) => p.id)
+        .join() === 'd2' && rows[0].status === 'applied'
+    );
+    check('agent fix: connection flow has no errors', errors.length === 0, errors.slice(0, 3).join(' | '));
+  }
+
+  // 5. Account change: nothing of the previous account stays, late answers are dropped.
+  {
+    const { window, errors, $ } = boot();
+    quiet(window);
+    const rowsA = [
+      row('a1', 'create_task', { name: 'A 계정 업무' }),
+      row('a2', 'add_note', { project: 'A', progress: 'A 진행' })
+    ];
+    const rowsB = [];
+    fakeInbox(window, rowsA);
+    const clientA = window.WorkBoardCloud.getClient();
+    fakeInbox(window, rowsB);
+    const clientB = window.WorkBoardCloud.getClient();
+    const state = { user: 'user-A' };
+    window.WorkBoardCloud = {
+      isReady: () => state.user !== null,
+      getUserId: () => state.user,
+      getClient: () => (state.user === 'user-A' ? clientA : clientB)
+    };
+    const switchTo = (user) => {
+      state.user = user;
+      window.dispatchEvent(new window.CustomEvent('workboard:auth-changed', { detail: { userId: user } }));
+    };
+    await window.WorkBoardAgentInbox.poll();
+    const shownA =
+      window.WorkBoardAgentInbox.pending().length === 1 && window.WorkBoardAgentInbox.lastApplied();
+    switchTo(null);
+    await wait(20);
+    check(
+      'agent fix: signing out clears the previous account suggestions and undo',
+      shownA &&
+        window.WorkBoardAgentInbox.pending().length === 0 &&
+        window.WorkBoardAgentInbox.lastApplied() === null &&
+        $('agentInboxCard').hidden === true
+    );
+    switchTo('user-B');
+    await wait(20);
+    check(
+      'agent fix: the next account starts empty',
+      window.WorkBoardAgentInbox.account() === 'user-B' &&
+        window.WorkBoardAgentInbox.pending().length === 0 &&
+        window.WorkBoardAgentInbox.lastApplied() === null &&
+        $('agentInboxCard').hidden === true
+    );
+    switchTo('user-A');
+    await wait(20);
+    rowsA.push(row('a3', 'add_note', { project: 'A', memo: 'A 늦은 응답' }));
+    const late = window.WorkBoardAgentInbox.poll();
+    switchTo('user-B'); // the account changes while A's request is on its way
+    await late;
+    await wait(20);
+    check(
+      'agent fix: an answer for the previous account is dropped',
+      !window.WorkBoardAgentInbox.pending().some((p) => p.id === 'a3') &&
+        $('agentInboxCard').hidden === true &&
+        window.WorkBoardAgentInbox.account() === 'user-B'
+    );
+    switchTo('user-A');
+    await wait(30);
+    check(
+      'agent fix: the dropped item comes back for its own account',
+      window.WorkBoardAgentInbox.pending().some((p) => p.id === 'a3')
+    );
+    check('agent fix: account flow has no errors', errors.length === 0, errors.slice(0, 3).join(' | '));
+  }
+}
+
 (async () => {
   await captureWithRules();
   await captureWithAi();
@@ -1168,6 +1423,7 @@ async function agentInboxFlow() {
   await meetingsFlow();
   await githubFlow();
   await agentInboxFlow();
+  await agentInboxSafetyFlow();
   await ovisConnectFlow();
   await popupReturnFlow();
   await themeAndHomeFlow();

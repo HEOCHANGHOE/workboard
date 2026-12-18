@@ -201,7 +201,11 @@
       impact: toPriorityLevel(raw?.impact, fallbackImpact),
       urgency: toPriorityLevel(raw?.urgency, fallbackUrgency),
       linkage: toPriorityLevel(raw?.linkage, fallbackLinkage),
-      createdAt
+      createdAt,
+      // Inbox item that created this task (agent-inbox.js), so the same item is never applied twice.
+      ...(typeof raw?.agentItemId === 'string' && raw.agentItemId
+        ? { agentItemId: raw.agentItemId.slice(0, 64) }
+        : {})
     };
   }
   function normalizeReport(raw, index, type) {
@@ -619,6 +623,7 @@
       skillTags: tasks.find((item) => item.id === editId)?.skillTags || '',
       outcome: tasks.find((item) => item.id === editId)?.outcome || '',
       learning: tasks.find((item) => item.id === editId)?.learning || '',
+      agentItemId: tasks.find((item) => item.id === editId)?.agentItemId || undefined,
       createdAt: editId
         ? tasks.find((item) => item.id === editId)?.createdAt || new Date().toISOString()
         : new Date().toISOString()

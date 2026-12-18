@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 import {
   CliError,
   DEFAULTS,
+  checkSupabaseUrl,
   CHANNELS,
   STATUSES,
   loadConfig,
@@ -164,7 +165,13 @@ const KIND_LABELS = {
   add_note: '운영노트',
   create_meeting: '회의록'
 };
-const STATUS_LABELS = { new: '전달 대기', pending: '반영 대기', applied: '반영됨', dismissed: '무시됨' };
+const STATUS_LABELS = {
+  new: '전달 대기',
+  pending: '반영 대기',
+  applying: '처리 중',
+  applied: '반영됨',
+  dismissed: '무시됨'
+};
 
 function weekRange(now, offset) {
   const start = new Date(now.getFullYear(), now.getMonth(), now.getDate());
@@ -195,7 +202,8 @@ const commands = {
       throw new CliError('연결 키 형식이 올바르지 않습니다. 앱에서 복사한 키 전체를 붙여넣으세요.');
     const cfg = {
       token,
-      supabaseUrl: String(flags.url || DEFAULTS.supabaseUrl).replace(/\/+$/, ''),
+      // The key is sent only to a Supabase project over HTTPS (see checkSupabaseUrl).
+      supabaseUrl: checkSupabaseUrl(flags.url || DEFAULTS.supabaseUrl),
       anonKey: String(flags['anon-key'] || DEFAULTS.anonKey),
       siteUrl: String(flags.site || DEFAULTS.siteUrl)
     };
@@ -224,7 +232,7 @@ const commands = {
     const counts = Object.fromEntries(
       STATUSES.map((s) => [s, board.tasks.filter((t) => t.status === s).length])
     );
-    const waiting = board.inbox.filter((i) => i.status === 'new' || i.status === 'pending').length;
+    const waiting = board.inbox.filter((i) => ['new', 'pending', 'applying'].includes(i.status)).length;
     const overdue = open.filter((t) => (dueDistance(t, io.now()) ?? 1) < 0).length;
     const summary = {
       connected: true,
@@ -531,6 +539,15 @@ const TYPES = {
   '.webmanifest': 'application/manifest+json'
 };
 
+// Only this computer's own names are accepted in the Host header. A web page that points its
+// own domain at 127.0.0.1 (DNS rebinding) therefore cannot read anything through this server.
+const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
+export function isLocalHost(hostHeader, port) {
+  const m = /^(\[[^\]]+\]|[^:]+)(?::(\d+))?$/.exec(String(hostHeader || '').toLowerCase());
+  if (!m || !LOCAL_HOSTS.has(m[1])) return false;
+  return !m[2] || Number(m[2]) === Number(port);
+}
+
 // The page's CSP asks browsers to upgrade http requests to https. That is right on
 // GitHub Pages but breaks http://localhost, so it is removed from pages served here.
 export function adaptHtml(body) {
@@ -559,6 +576,8 @@ export function startServer({
     };
     if (req.method !== 'GET' && req.method !== 'HEAD')
       return send(405, 'text/plain; charset=utf-8', 'Method not allowed');
+    if (!isLocalHost(req.headers.host, server.address()?.port))
+      return send(403, 'text/plain; charset=utf-8', 'Forbidden host');
     let pathname;
     let search = '';
     try {
@@ -570,8 +589,16 @@ export function startServer({
     } catch {
       return send(400, 'text/plain; charset=utf-8', 'Bad request');
     }
-    const type = TYPES[extname(pathname).toLowerCase()] || 'application/octet-stream';
+    // Hidden names (.git, .env, ...) are never served.
+    if (pathname.split('/').some((part) => part.startsWith('.')))
+      return send(404, 'text/plain; charset=utf-8', 'Not found');
+    const known = TYPES[extname(pathname).toLowerCase()];
+    const type = known || 'application/octet-stream';
     if (root) {
+      // A local folder serves only what the app loads: files at its top level with a known type.
+      // Sub-folders (tools, tests, node_modules, docs) and other files (.md, .sql, .sh) are not served.
+      if (!known || pathname.lastIndexOf('/') !== 0)
+        return send(404, 'text/plain; charset=utf-8', 'Not found');
       const file = resolve(root, `.${pathname}`);
       if (file !== root && !file.startsWith(root + sep))
         return send(403, 'text/plain; charset=utf-8', 'Forbidden');

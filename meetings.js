@@ -86,7 +86,11 @@
       rawLength: Number(raw?.rawLength) || 0,
       fileName: String(raw?.fileName || '').slice(0, 200),
       createdAt: raw?.createdAt || new Date().toISOString(),
-      updatedAt: raw?.updatedAt || new Date().toISOString()
+      updatedAt: raw?.updatedAt || new Date().toISOString(),
+      // Inbox item that created this meeting (agent-inbox.js), so it is never added twice.
+      ...(typeof raw?.agentItemId === 'string' && raw.agentItemId
+        ? { agentItemId: raw.agentItemId.slice(0, 64) }
+        : {})
     };
   }
 
@@ -742,6 +746,12 @@
     return JSON.parse(JSON.stringify(meeting));
   }
 
+  function findByAgentItem(itemId) {
+    loadMeetings();
+    const found = meetings.find((meeting) => itemId && meeting.agentItemId === String(itemId));
+    return found ? JSON.parse(JSON.stringify(found)) : null;
+  }
+
   function removeMeeting(meetingId) {
     loadMeetings();
     const before = meetings.length;
@@ -752,7 +762,7 @@
     return true;
   }
 
-  window.WorkBoardMeetings = { render, cleanTranscript, addMeeting, removeMeeting };
+  window.WorkBoardMeetings = { render, cleanTranscript, addMeeting, removeMeeting, findByAgentItem };
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
   else init();
